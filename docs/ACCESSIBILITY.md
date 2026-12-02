@@ -322,8 +322,14 @@ Built:
 - An achievement is announced once, as it is earned: appended to Clip List's or Name Clips'
   save announcement ("Saved 2 clips to Photos. Earned Gainer, level 1"), or spoken as the name that
   earns it is given on Needs a name or the Clip view.
-- Each gallery row is one element and a button: "Gainer, 3 clips". A trick's grid announces the
-  same on entry, and each tile is one element: its names, length and date, then "someone else"
+- The gallery's filter and grouping are a menu button beside its heading, "Gallery options",
+  whose value says whose clips show and how they group ("Me, by date and trick", "Someone else,
+  not grouped"), so the filled glyph is never the only sign of the filter; a 44 pt target. It
+  holds the filter's two choices, "Me" and "Someone else", the chosen one checked, and two
+  toggles, "Group by date" and "Group by trick", each read with its state. Grouped by date, each day's date over its rows is a header. Each gallery
+  row is one element and a button: "Gainer, 3 clips", or, holding every trick, the day it holds
+  ("1 Dec 2026, 4 clips") or "All tricks, 12 clips". A row's grid announces its title the same
+  way on entry ("Gainer · 1 Dec 2026, 3 clips"), and each tile is one element: its names, length and date, then "someone else"
   for a clip marked so and "video not in Photos" once its video is gone. While the grid is
   selecting ("Select"), a marked tile carries the selected trait and every tile's hint says a tap
   marks it; the title says how many are marked ("3 Selected"), and "Delete 3 clips" asks first
@@ -343,7 +349,10 @@ Built:
   `needs-a-name-remove`, `achievement-<trick>-<kind>`, `achievements-carousel`,
   `achievements-show-more`, `achievements-screen`, `achievements-totals`,
   `achievement-tile-<trick>`, `achievements-recent`, `achievements-ladders`, `achievements-back`,
-  `gallery-filter`, `gallery-trick-<trick>`, `trick-clips`, `trick-clips-select`,
+  `gallery-options`, `gallery-filter`, `gallery-group-by-date`, `gallery-group-by-trick`, `gallery-trick-<trick>`
+  (grouped by trick alone), `gallery-day-<yyyy-mm-dd>` (by date alone),
+  `gallery-day-<yyyy-mm-dd>-trick-<trick>` (by both), `gallery-all` (by neither),
+  `gallery-day-<yyyy-mm-dd>-heading`, `trick-clips`, `trick-clips-select`,
   `trick-clips-delete`, `trick-clips-back`, `library-clip-tile`, `clip-view`, `clip-view-back`,
   `clip-view-names`, `clip-view-names-sheet`, `clip-view-date`, `clip-view-delete`,
   `playback-play-pause`, `playback-position`, `playback-mute`, `clip-play-pause`,

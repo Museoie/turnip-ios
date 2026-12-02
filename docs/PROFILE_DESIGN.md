@@ -10,7 +10,10 @@ else and a trick's clips can be selected and removed together (§7).
 Revised 2026-11-19: naming suggests the user's recent names from every
 video (§4.2), and a trick's clips can be marked as the same trick as
 another, which groups them on the device at once and suggests the pair
-to the farm while the user contributes (§4.5, §7).*
+to the farm while the user contributes (§4.5, §7). Revised 2026-12-01:
+the gallery groups by date as well as by trick, each a toggle in a menu
+beside its heading, which holds the Me / Someone else filter too (§5.1,
+§7).*
 
 **Scope.** A companion to `docs/DESIGN.md`. This doc specifies the
 Profile tab and what it stands on: the on-device clip library, naming
@@ -504,7 +507,8 @@ theirs are one.
     on the carousel scrolls it, the innermost scroll view taking the
     drag as it does in any nested pair, so the pager pages to Home from
     anywhere else on the page.
-  - **Gallery** (§7) — one row per trick.
+  - **Gallery** (§7) — one row per trick, under each day's date when
+    grouped by date.
   - **Highlights** (§8).
 - Empty state (no saved clips yet): what the tab will show once clips
   are saved and named, and that it stays on this iPhone.
@@ -512,13 +516,13 @@ theirs are one.
 
 ### 5.2 Pushed screens
 
-Achievement detail (§6.2), every achievement (§6.7), a trick's gallery
-(§7), a highlight's player (§8), and the **Clip view**: plays the saved
+Achievement detail (§6.2), every achievement (§6.7), a gallery row's
+grid (§7), a highlight's player (§8), and the **Clip view**: plays the saved
 clip full screen, as Processing plays a video (UIUX §2) — fit to the
 screen over black, with sound, starting over at its end, under the same
 scrub bar (play/pause, the scrub track, mute) — though never on its own
 under Reduce Motion or with video autoplay off. A swipe sideways turns to
-the clip before or after it in the trick's grid it was opened from, in
+the clip before or after it in the gallery grid it was opened from, in
 the grid's order as it was then, so a clip renamed there stays in reach;
 the page follows the finger and springs back short of a turn, as Needs a
 name's does. A swipe up, or a tap on the clip's names over the scrub bar,
@@ -624,26 +628,41 @@ as tiles (`AchievementsView`):
 
 ## 7. Gallery
 
-- Saved clips grouped by canonical trick (§4.4): one row per trick on
-  the Profile page with its clip count, opening a grid of that trick's
-  clips, newest first, as many columns across as Home's grid fits in the
-  same width (`GalleryGrid`: three on every iPhone held upright, up to
-  six on a wider screen). A combo clip appears under each of its tricks.
+- Saved clips with a name, grouped by canonical trick (§4.4): one row per
+  trick on the Profile page with its clip count, opening a grid of that
+  trick's clips, newest first, as many columns across as Home's grid fits
+  in the same width (`GalleryGrid`: three on every iPhone held upright, up
+  to six on a wider screen). A combo clip appears under each of its
+  tricks.
+- A menu beside the "Gallery" heading holds the filter (below) and two
+  toggles that choose the grouping; the grouping is kept from one launch
+  to the next *(judgment call)*. "Group by trick" is on by default and
+  gives the rows above. "Group by date", off by
+  default, heads the rows with each day the clips were recorded, newest
+  first, a local calendar day as a session is (§6.1); under a day, one
+  row per trick of that day's clips. With trick grouping off a row holds
+  every trick: one row per day, named by its date, or with neither toggle
+  on a single "All tricks" row. A combo is one clip in such a row. Each
+  row opens its own clips' grid, titled by its trick and day ("Gainer ·
+  1 Dec 2026"), and the grid's actions below work the same on all of
+  them, but for "Same Trick As…", which only a trick's row offers.
 - Tiles loop their clip inline like Name Clips' card, accessibility
   permitting (ACCESSIBILITY.md). A tile opens the Clip view (§5.2) with
   the tile-to-screen expansion transition the app already uses
   (`EXPANSION_TRANSITIONS.md`), the card being the clip's own player.
-- "Select", in a trick's grid, makes a tap mark or unmark a tile, as in
+- "Select", in a row's grid, makes a tap mark or unmark a tile, as in
   Photos: a check in each tile's corner, the count as the title, and the
   back button hidden until "Cancel". A bar along the bottom deletes the
   marked clips together, with the Clip view's confirmation (§5.2); with
-  none of the trick's clips left the grid goes back.
+  none of the row's clips left the grid goes back.
 - "Same Trick As…", a merge glyph beside "Select" (on iPhone Duo, down
   the vertical bar), marks the trick as one with another (§4.5); the
   grid then shows the two together.
 - A filter switches between the user's clips (default) and the clips
   marked someone else ("Me" / "Someone else"): each clip is under
-  exactly one of the two.
+  exactly one of the two. It is the menu's first choice, and the menu's
+  glyph is filled while it shows someone else's clips, as Home's filter
+  glyph is while it filters (UIUX §1).
 
 ---
 

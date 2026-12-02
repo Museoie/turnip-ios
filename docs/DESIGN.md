@@ -27,7 +27,7 @@ The app is open source, and doubles as a **community labeling + continuous train
 - Preview UI, export to Photos
 
 **v2 (community + backend)**:
-- Profile tab: a private, on-device training log — achievements per trick, a gallery grouped by trick name, highlight videos — over a local clip library, with naming in the core clip flow. Ships first and needs no network ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md))
+- Profile tab: a private, on-device training log — achievements per trick, a gallery grouped by trick name and by date, highlight videos — over a local clip library, with naming in the core clip flow. Ships first and needs no network ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md))
 - Pose-blob + confirmed-label contribution (in-app), of clips already named in the clip flow
 - Deterministic video identity + reinstall reconciliation
 - User accounts via Sign in with Apple, moderation, abuse blocking

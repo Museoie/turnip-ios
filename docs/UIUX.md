@@ -1,5 +1,11 @@
 # Turnip — UI/UX Flow (v1 MVP)
 
+*Rev 42 · 2026-12-01 · The Profile's gallery groups by date as well as by
+trick: two toggles, "Group by date" and "Group by trick", put each day's rows
+under its date and give each trick a row, and with trick grouping off a row
+holds every trick. They share a menu beside the gallery's heading with its Me /
+Someone else filter, which leaves the page (`PROFILE_DESIGN.md` §7).*
+
 *Rev 41 · 2026-11-24 · Auto follow (§4) frames tighter at the sides: the air
 on either side of the athlete is about half as wide as the body parts' box,
 narrower than the box itself unless the crop's shape needs the width to show
@@ -263,7 +269,7 @@ Where it applies today:
 | Name Clips, one clip ↔ the next (§3a) | Horizontal swipe | The card's VoiceOver actions, Previous clip / Next clip (no button on screen) | The page slide between clips (`NameClipsView.go(to:)`) |
 | Profile ↔ its pushed screens — a trick's clips, every achievement ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §5.2) | Swipe from the left edge, except on iPhone Duo (below) and while a trick's clips are selecting | Back button | The navigation push and pop |
 | Needs a name, one clip ↔ the next ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §4.1) | Horizontal swipe | "Next" / "Skip" | The page slide between clips (`LibraryNamingView.go(to:)`) |
-| Clip view, one clip ↔ the next in its trick's grid ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §5.2) | Horizontal swipe | The picture's VoiceOver actions, Previous clip / Next clip | The page slide between clips (`LibraryClipView.go(to:in:)`) |
+| Clip view, one clip ↔ the next in its gallery grid ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §5.2) | Horizontal swipe | The picture's VoiceOver actions, Previous clip / Next clip | The page slide between clips (`LibraryClipView.go(to:in:)`) |
 | Clip view ↔ its names ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §5.2) | Swipe up to bring them up; the sheet's own swipe down to put them away | The names over the scrub bar | The sheet sliding up and down |
 | *Planned:* Profile clip tile ↔ Clip view ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §7) | Swipe down | Back chevron | The tile's expansion card, showing the clip's own player, in place of the push |
 
@@ -401,7 +407,7 @@ with (`HomeHeader`, under the same transparent bar, `WordmarkNavigationBar`;
 §1), so the two headers line up across the swipe, saying "Your Profile stays
 on this iPhone.", with "Needs a name" while any saved clip has no name, a
 carousel of achievement cards with "Show More" to every achievement, and the
-gallery's rows by trick under a Me / Someone else filter. Screens pushed from it — Needs a name, a trick's clips, the Clip
+gallery's rows by trick, and by date when the user turns it on, filtered by Me / Someone else in a menu beside its heading. Screens pushed from it — Needs a name, a gallery row's clips, the Clip
 view — hide the pill and own the full screen like Processing/Name
 Clips/the editor do, and `PageSwipeLock` switches the pager off while one is
 open, for the same reason it does over Home: the pager would otherwise take

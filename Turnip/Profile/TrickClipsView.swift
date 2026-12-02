@@ -1,24 +1,24 @@
 import SwiftUI
 
-/// One trick's clips (`docs/PROFILE_DESIGN.md` §7): a grid of the gallery's tiles, newest first,
-/// under the filter the gallery had when it opened, with as many columns as Home's grid fits across
-/// the same width (`GalleryGrid`). A tile opens the Clip view, which swipes through the grid's clips.
+/// A gallery row's clips (`docs/PROFILE_DESIGN.md` §7): a grid of the gallery's tiles, newest first,
+/// under the filter the gallery had when it opened and the row's day and trick, with as many columns
+/// as Home's grid fits across the same width (`GalleryGrid`). A tile opens the Clip view, which
+/// swipes through the grid's clips.
 ///
 /// "Select" turns the grid into a selection, as Photos does: a tile tap marks or unmarks it, the
 /// back button stands down until "Cancel", and a bar along the bottom removes the marked clips
 /// from the Profile together, asking first whether their videos leave Photos too.
 ///
-/// "Same Trick As…" (`TrickSynonymSheet`) marks this trick as one with another; the screen then
-/// shows the two together, under the name the user kept.
+/// "Same Trick As…" (`TrickSynonymSheet`), on a row of one trick, marks it as one with another; the
+/// screen then shows the two together, under the name the user kept.
 struct TrickClipsView: View {
-    let trickKey: String
-    let filter: TrickGallery.Filter
+    let scope: TrickGallery.Scope
     @ObservedObject var library: ClipLibrary
     @ObservedObject var vocabulary: VocabularyStore
     /// Pushes the Clip view for a tile, with the grid's clips in its order for the view to swipe
     /// through.
     let open: (_ clip: UUID, _ among: [UUID]) -> Void
-    /// Pops back once removing has left no clip of the trick.
+    /// Pops back once removing has left the grid no clip.
     let close: () -> Void
 
     @State private var isSelecting = false
@@ -27,20 +27,29 @@ struct TrickClipsView: View {
     @State private var removalFailure: String?
     @State private var isShowingSynonyms = false
     /// The trick "Same Trick As…" was opened for, held while the sheet is up: a merge or a
-    /// separate made in it changes `group` under it.
+    /// separate made in it changes `row` under it.
     @State private var synonymSheetTrick: Trick?
     /// The trick this one was merged into on this screen, which it shows from then on.
     @State private var mergedKey: String?
     /// iPhone Duo's vertical bar, which the bar's items go down instead.
     @Environment(\.verticalBar) private var verticalBar
 
-    private var key: String { mergedKey ?? trickKey }
+    private var currentScope: TrickGallery.Scope {
+        TrickGallery.Scope(filter: scope.filter, day: scope.day, trickKey: mergedKey ?? scope.trickKey)
+    }
 
     /// Read from the library each time, so a clip renamed or deleted on the Clip view leaves this
     /// grid when it comes back.
-    private var group: TrickGallery.Group? {
-        TrickGallery.groups(of: library.clips, filter: filter, vocabulary: vocabulary.current)
-            .first { $0.trick.key == key }
+    private var row: TrickGallery.Row? {
+        TrickGallery.row(
+            for: currentScope, of: library.clips, vocabulary: vocabulary.current, calendar: .autoupdatingCurrent)
+    }
+
+    /// The grid's trick and day, "Gainer · 1 Dec 2026". The trick's own spelling once the grid has
+    /// a clip of it; its key otherwise.
+    private var rowTitle: String {
+        let trick = row?.trick ?? currentScope.trickKey.map { Trick(key: $0, name: $0) }
+        return ProfileAccessibility.galleryTitle(trick: trick, day: currentScope.day)
     }
 
     /// Every trick the user's clips resolve to, under either filter, the gallery's order.
@@ -54,7 +63,7 @@ struct TrickClipsView: View {
 
     /// The marked clips still in the grid: one renamed away or deleted meanwhile drops out.
     private var selectedClips: [LibraryClip] {
-        group?.clips.filter { selection.contains($0.id) } ?? []
+        row?.clips.filter { selection.contains($0.id) } ?? []
     }
 
     private var title: String {
@@ -62,27 +71,26 @@ struct TrickClipsView: View {
             return selectedClips.isEmpty
                 ? String(localized: "Select Clips") : String(localized: "\(selectedClips.count) Selected")
         }
-        return group?.trick.title ?? Trick(key: key, name: key).title
+        return rowTitle
     }
 
     var body: some View {
         Group {
-            if let group {
+            if let row {
                 GeometryReader { geometry in
                     ScrollView {
                         let columns = GalleryGrid.columns(forWidth: geometry.size.width)
                         LazyVGrid(columns: columns, spacing: GalleryGrid.spacing) {
-                            ForEach(group.clips) { clip in
-                                tile(for: clip, in: group)
+                            ForEach(row.clips) { clip in
+                                tile(for: clip, in: row)
                             }
                         }
                     }
                     .accessibilityElement(children: .contain)
-                    .accessibilityLabel(
-                        ProfileAccessibility.galleryRowLabel(trick: group.trick, count: group.clips.count))
+                    .accessibilityLabel(ProfileAccessibility.galleryRowLabel(title: rowTitle, count: row.clips.count))
                 }
             } else {
-                Text("No clips of this trick.")
+                Text(currentScope.trickKey == nil ? "No clips." : "No clips of this trick.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -93,8 +101,8 @@ struct TrickClipsView: View {
         // Hidden while selecting, as Photos hides it: "Cancel" is the way out of a selection.
         .navigationBarBackButtonHidden(isSelecting || verticalBar != nil)
         .toolbar {
-            if verticalBar == nil, group != nil {
-                if !isSelecting {
+            if verticalBar == nil, row != nil {
+                if !isSelecting, row?.trick != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(action: showSynonyms) {
                             Image(systemName: "arrow.triangle.merge")
@@ -117,7 +125,7 @@ struct TrickClipsView: View {
                 ScrimIconButton(systemImage: "chevron.backward", accessibilityLabel: "Back to Profile", action: close)
                     .accessibilityIdentifier("trick-clips-back")
             }
-            if state.hasClips && !state.isSelecting {
+            if state.hasTrick && !state.isSelecting {
                 ScrimIconButton(
                     systemImage: "arrow.triangle.merge", accessibilityLabel: "Same Trick As…",
                     action: showSynonyms)
@@ -153,15 +161,18 @@ struct TrickClipsView: View {
     private struct VerticalBarState: Equatable {
         let isSelecting: Bool
         let hasClips: Bool
+        /// Whether the grid is one trick's, which "Same Trick As…" needs.
+        let hasTrick: Bool
     }
 
     private var verticalBarState: VerticalBarState {
-        VerticalBarState(isSelecting: isSelecting, hasClips: group != nil)
+        let current = row
+        return VerticalBarState(isSelecting: isSelecting, hasClips: current != nil, hasTrick: current?.trick != nil)
     }
 
     /// One button whichever the mode, so a tile keeps its identity, and its loaded still, as the
     /// grid goes in and out of selecting.
-    private func tile(for clip: LibraryClip, in group: TrickGallery.Group) -> some View {
+    private func tile(for clip: LibraryClip, in row: TrickGallery.Row) -> some View {
         let isSelected = selection.contains(clip.id)
         return Button {
             if isSelecting {
@@ -171,7 +182,7 @@ struct TrickClipsView: View {
                     selection.insert(clip.id)
                 }
             } else {
-                open(clip.id, group.clips.map(\.id))
+                open(clip.id, row.clips.map(\.id))
             }
         } label: {
             LibraryClipTile(clip: clip, selection: isSelecting ? isSelected : nil)
@@ -198,14 +209,14 @@ struct TrickClipsView: View {
     }
 
     private func showSynonyms() {
-        synonymSheetTrick = group?.trick
+        synonymSheetTrick = row?.trick
         isShowingSynonyms = synonymSheetTrick != nil
     }
 
     /// A separate that leaves the merged trick with none of the user's clips undoes the merge made
     /// here: the grid goes back to the trick it opened on, and the sheet, about the other, closes.
     private func afterSeparating() {
-        guard mergedKey != nil, group == nil else { return }
+        guard mergedKey != nil, row == nil else { return }
         mergedKey = nil
         isShowingSynonyms = false
     }
@@ -217,7 +228,7 @@ struct TrickClipsView: View {
 
     /// Removes the clips that were marked when Delete was tapped, after their videos when those
     /// go too. Videos Photos didn't delete — the user declined its confirmation — keep every clip
-    /// as well, and the selection. With no clip of the trick left the screen goes back; otherwise
+    /// as well, and the selection. With no clip left in the grid the screen goes back; otherwise
     /// the grid leaves selecting.
     private func remove(_ removed: [LibraryClip], alsoFromPhotos: Bool) {
         Task {
@@ -230,7 +241,7 @@ struct TrickClipsView: View {
             }
             isSelecting = false
             selection = []
-            if group == nil {
+            if row == nil {
                 close()
             }
         }

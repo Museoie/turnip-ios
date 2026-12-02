@@ -70,7 +70,8 @@ struct AchievementsView: View {
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(progress) { trick in
                     if trick.reps > 0 {
-                        NavigationLink(value: ProfileRoute.trick(key: trick.trick.key, filter: .mine)) {
+                        let scope = TrickGallery.Scope(filter: .mine, day: nil, trickKey: trick.trick.key)
+                        NavigationLink(value: ProfileRoute.gallery(scope)) {
                             AchievementTile(progress: trick)
                         }
                         .buttonStyle(.plain)

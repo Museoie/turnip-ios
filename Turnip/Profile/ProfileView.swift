@@ -4,9 +4,9 @@ import SwiftUI
 enum ProfileRoute: Hashable {
     /// The clips saved without a name, in the order "Needs a name" opened them.
     case needsAName([UUID])
-    /// One trick's clips, under the gallery's filter.
-    case trick(key: String, filter: TrickGallery.Filter)
-    /// A saved clip, played full screen, among the clips a swipe sideways reaches: its trick's grid
+    /// A gallery row's clips: the gallery's filter, narrowed to the row's day and trick.
+    case gallery(TrickGallery.Scope)
+    /// A saved clip, played full screen, among the clips a swipe sideways reaches: its row's grid
     /// in the grid's order, as it was when the clip was opened.
     case clip(UUID, among: [UUID])
     /// Every achievement as tiles: the achievements carousel's "Show More".
@@ -17,14 +17,17 @@ enum ProfileRoute: Hashable {
 /// opens on once a clip is saved (`MainTab.landing`), computed on the device from the clip library
 /// and never sent anywhere. One scrolling page under the same "Turnip" wordmark header Home leads
 /// with: "Needs a name" while any saved clip has no name, a carousel of the achievements each trick
-/// has earned, and the gallery grouped by trick. Its pushed screens own the full screen, so
-/// `RootTabView` hides the floating bar and stops the pager while `path` holds one.
+/// has earned, and the gallery, grouped by trick and by date as the user chooses. Its pushed
+/// screens own the full screen, so `RootTabView` hides the floating bar and stops the pager while
+/// `path` holds one.
 struct ProfileView: View {
     @ObservedObject var library: ClipLibrary
     @ObservedObject var vocabulary: VocabularyStore
     @Binding var path: [ProfileRoute]
 
     @State private var filter: TrickGallery.Filter = .mine
+    @AppStorage("profile.gallery.groupsByDate") private var groupsByDate = false
+    @AppStorage("profile.gallery.groupsByTrick") private var groupsByTrick = true
     @Environment(\.scenePhase) private var scenePhase
 
     /// The page's side margin, which the achievements carousel scrolls out past to the screen's
@@ -61,8 +64,11 @@ struct ProfileView: View {
         return Achievements.progress(counts: counts, earned: library.earned, vocabulary: vocabulary.current)
     }
 
-    private var groups: [TrickGallery.Group] {
-        TrickGallery.groups(of: library.clips, filter: filter, vocabulary: vocabulary.current)
+    private var sections: [TrickGallery.Section] {
+        TrickGallery.sections(
+            of: library.clips, filter: filter,
+            grouping: TrickGallery.Grouping(byDate: groupsByDate, byTrick: groupsByTrick),
+            vocabulary: vocabulary.current, calendar: .autoupdatingCurrent)
     }
 
     private var page: some View {
@@ -195,42 +201,93 @@ struct ProfileView: View {
 
     private var gallery: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionHeader("Gallery")
-            Picker("Whose clips", selection: $filter) {
-                Text("Me").tag(TrickGallery.Filter.mine)
-                Text("Someone else").tag(TrickGallery.Filter.someoneElse)
+            HStack {
+                sectionHeader("Gallery")
+                Spacer(minLength: 0)
+                galleryMenu
             }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("gallery-filter")
-            let groups = groups
-            if groups.isEmpty {
+            let sections = sections
+            if sections.isEmpty {
                 Text(filter == .mine ? "No named clips of yours yet." : "No named clips of someone else yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                VStack(spacing: 0) {
-                    ForEach(groups) { group in
-                        galleryRow(group)
-                        if group.id != groups.last?.id { Divider().padding(.leading, 68) }
+                // Lazy, as grouping by date can give hundreds of rows, each loading a still.
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(sections) { section in
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let day = section.day {
+                                Text(ProfileAccessibility.galleryDay(day))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityAddTraits(.isHeader)
+                                    .accessibilityIdentifier("gallery-\(Self.dayIdentifier(day))-heading")
+                            }
+                            galleryRows(section.rows)
+                        }
                     }
                 }
-                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
             }
         }
     }
 
-    private func galleryRow(_ group: TrickGallery.Group) -> some View {
-        NavigationLink(value: ProfileRoute.trick(key: group.trick.key, filter: filter)) {
+    /// Whose clips the gallery shows and how it groups them, in a menu beside its heading so they
+    /// take no room of their own.
+    private var galleryMenu: some View {
+        Menu {
+            Picker("Whose clips", selection: $filter) {
+                Label("Me", systemImage: "person").tag(TrickGallery.Filter.mine)
+                Label("Someone else", systemImage: "person.2").tag(TrickGallery.Filter.someoneElse)
+            }
+            .pickerStyle(.inline)
+            .accessibilityIdentifier("gallery-filter")
+            Section {
+                Toggle(isOn: $groupsByDate) {
+                    Label("Group by date", systemImage: "calendar")
+                }
+                .accessibilityIdentifier("gallery-group-by-date")
+                Toggle(isOn: $groupsByTrick) {
+                    Label("Group by trick", systemImage: "figure.gymnastics")
+                }
+                .accessibilityIdentifier("gallery-group-by-trick")
+            }
+        } label: {
+            // Filled while it shows someone else's clips, as Home's filter glyph is while it
+            // filters: with the filter inside the menu, nothing else on the page says so.
+            Image(systemName: filter == .mine
+                ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                .font(.title2)
+                .touchTarget(insetBy: 10)
+        }
+        .accessibilityLabel("Gallery options")
+        .accessibilityValue(ProfileAccessibility.galleryOptionsValue(
+            filter: filter, grouping: TrickGallery.Grouping(byDate: groupsByDate, byTrick: groupsByTrick)))
+        .accessibilityIdentifier("gallery-options")
+    }
+
+    private func galleryRows(_ rows: [TrickGallery.Row]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(rows) { row in
+                galleryRow(row)
+                if row.id != rows.last?.id { Divider().padding(.leading, 68) }
+            }
+        }
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func galleryRow(_ row: TrickGallery.Row) -> some View {
+        let title = ProfileAccessibility.galleryRowTitle(row)
+        return NavigationLink(value: ProfileRoute.gallery(row.scope)) {
             HStack(spacing: 12) {
-                if let newest = group.clips.first {
+                if let newest = row.clips.first {
                     LibraryClipThumbnail(clip: newest)
                         .frame(width: 44, height: 44)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(group.trick.title)
+                    Text(title)
                         .font(.body.weight(.semibold))
-                    Text(ProfileAccessibility.clipCount(group.clips.count))
+                    Text(ProfileAccessibility.clipCount(row.clips.count))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -245,9 +302,23 @@ struct ProfileView: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ProfileAccessibility.galleryRowLabel(trick: group.trick, count: group.clips.count))
+        .accessibilityLabel(ProfileAccessibility.galleryRowLabel(title: title, count: row.clips.count))
         .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("gallery-trick-\(group.trick.identifier)")
+        .accessibilityIdentifier(Self.identifier(of: row.scope))
+    }
+
+    /// `gallery-trick-gainer` grouped by trick alone, `gallery-day-2026-12-01` by date alone,
+    /// `gallery-day-2026-12-01-trick-gainer` by both, `gallery-all` by neither.
+    private static func identifier(of scope: TrickGallery.Scope) -> String {
+        let parts = [
+            scope.day.map(dayIdentifier),
+            scope.trickKey.map { "trick-" + Trick(key: $0, name: $0).identifier }
+        ].compactMap { $0 }
+        return "gallery-" + (parts.isEmpty ? "all" : parts.joined(separator: "-"))
+    }
+
+    private static func dayIdentifier(_ day: DateComponents) -> String {
+        String(format: "day-%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
     }
 
     private func sectionHeader(_ title: LocalizedStringKey) -> some View {
@@ -263,9 +334,9 @@ struct ProfileView: View {
         switch route {
         case .needsAName(let ids):
             LibraryNamingView(clipIDs: ids, library: library, vocabulary: vocabulary, close: pop)
-        case .trick(let key, let filter):
+        case .gallery(let scope):
             TrickClipsView(
-                trickKey: key, filter: filter, library: library, vocabulary: vocabulary,
+                scope: scope, library: library, vocabulary: vocabulary,
                 open: { path.append(.clip($0, among: $1)) }, close: pop)
         case .clip(let id, let among):
             LibraryClipView(clipID: id, among: among, library: library, vocabulary: vocabulary, close: pop)
