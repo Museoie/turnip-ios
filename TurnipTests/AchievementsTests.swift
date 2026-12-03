@@ -111,6 +111,169 @@ final class AchievementsTests: XCTestCase {
         }
     }
 
+    // MARK: - Gallery grouping
+
+    /// Two of the user's days: on the first, a gainer an hour after a cork + gainer combo; on the
+    /// next, a gainer. Then a clip of someone else and an unnamed clip, which the user's gallery
+    /// leaves out. The earlier day comes first, so only sorting puts the later one ahead.
+    private struct TwoDays {
+        let gainer: LibraryClip
+        let combo: LibraryClip
+        let nextDay: LibraryClip
+        let all: [LibraryClip]
+    }
+
+    private var twoDays: TwoDays {
+        let combo = clip(["cork + gainer"], at: noon)
+        let gainer = clip(["gainer"], at: noon.addingTimeInterval(3_600))
+        let nextDay = clip(["gainer"], at: noon.addingTimeInterval(day))
+        let all = [
+            combo, gainer, nextDay,
+            clip(["hook"], at: noon.addingTimeInterval(day), isMe: false),
+            clip([], at: noon.addingTimeInterval(2 * day))
+        ]
+        return TwoDays(gainer: gainer, combo: combo, nextDay: nextDay, all: all)
+    }
+
+    private func sections(
+        _ clips: [LibraryClip], byDate: Bool, byTrick: Bool, filter: TrickGallery.Filter = .mine,
+        calendar: Calendar? = nil
+    ) -> [TrickGallery.Section] {
+        TrickGallery.sections(
+            of: clips, filter: filter, grouping: TrickGallery.Grouping(byDate: byDate, byTrick: byTrick),
+            vocabulary: .seed, calendar: calendar ?? utc)
+    }
+
+    private func utcDay(_ date: Date) -> DateComponents {
+        utc.dateComponents([.era, .year, .month, .day], from: date)
+    }
+
+    /// Grouped by trick alone, the gallery is today's rows: one per trick, under no heading.
+    func testGroupedByTrickAloneTheRowsAreTheTrickGroups() {
+        let clips = twoDays.all
+        let result = sections(clips, byDate: false, byTrick: true)
+
+        XCTAssertEqual(result.map(\.day), [nil])
+        let rows = result.flatMap(\.rows)
+        let groups = TrickGallery.groups(of: clips, filter: .mine, vocabulary: .seed)
+        XCTAssertEqual(rows.map(\.trick), groups.map { $0.trick as Trick? })
+        XCTAssertEqual(rows.map(\.clips), groups.map(\.clips))
+        XCTAssertEqual(rows.map(\.scope.day), [nil, nil])
+        XCTAssertEqual(rows.map(\.scope.trickKey), ["gainer", "cork"])
+    }
+
+    /// Each day, newest first, has a row per trick, the trick practiced latest that day first,
+    /// and a combo under each of its tricks.
+    func testGroupedByDateAndTrickEachDayHasARowPerTrick() {
+        let fixture = twoDays
+        let (gainer, combo, nextDay) = (fixture.gainer, fixture.combo, fixture.nextDay)
+        let result = sections(fixture.all, byDate: true, byTrick: true)
+
+        XCTAssertEqual(result.map(\.day), [utcDay(nextDay.recordedAt), utcDay(noon)])
+        XCTAssertEqual(result[0].rows.map(\.trick?.key), ["gainer"])
+        XCTAssertEqual(result[0].rows[0].clips, [nextDay])
+        XCTAssertEqual(result[1].rows.map(\.trick?.key), ["gainer", "cork"])
+        XCTAssertEqual(result[1].rows[0].clips, [gainer, combo])
+        XCTAssertEqual(result[1].rows[1].clips, [combo])
+        XCTAssertEqual(result[1].rows[1].scope, TrickGallery.Scope(filter: .mine, day: utcDay(noon), trickKey: "cork"))
+    }
+
+    /// Grouped by date alone, each day is one row under no heading, and a combo is in it once.
+    func testGroupedByDateAloneEachDayIsOneRow() {
+        let fixture = twoDays
+        let result = sections(fixture.all, byDate: true, byTrick: false)
+
+        XCTAssertEqual(result.map(\.day), [nil])
+        XCTAssertEqual(result[0].rows.map(\.scope.day), [utcDay(fixture.nextDay.recordedAt), utcDay(noon)])
+        XCTAssertEqual(result[0].rows.map(\.trick), [nil, nil])
+        XCTAssertEqual(result[0].rows.map(\.clips), [[fixture.nextDay], [fixture.gainer, fixture.combo]])
+    }
+
+    /// Grouped by neither, every named clip the filter keeps is in one row, newest first, a combo
+    /// once.
+    func testGroupedByNeitherEveryNamedClipIsInOneRow() {
+        let fixture = twoDays
+        let result = sections(fixture.all, byDate: false, byTrick: false)
+
+        XCTAssertEqual(result.map(\.day), [nil])
+        XCTAssertEqual(result[0].rows.map(\.scope), [TrickGallery.Scope(filter: .mine, day: nil, trickKey: nil)])
+        XCTAssertEqual(result[0].rows[0].clips, [fixture.nextDay, fixture.gainer, fixture.combo])
+        let someoneElse = sections(fixture.all, byDate: false, byTrick: false, filter: .someoneElse)
+        XCTAssertEqual(someoneElse[0].rows[0].clips.count, 1)
+    }
+
+    func testAGalleryWithNoNamedClipHasNoRows() {
+        let clips = [clip([], at: noon), clip(["gainer"], at: noon, isMe: false)]
+        for byDate in [false, true] {
+            for byTrick in [false, true] {
+                XCTAssertEqual(sections(clips, byDate: byDate, byTrick: byTrick), [])
+            }
+        }
+    }
+
+    /// A clip's day is the calendar's: two clips ten minutes apart across midnight UTC are two
+    /// days in UTC and one eight hours west of it.
+    func testAGalleryDayIsTheCalendarsDay() {
+        let midnight = noon.addingTimeInterval(12 * 3_600)
+        let clips = [clip(["gainer"], at: midnight - 300), clip(["gainer"], at: midnight + 300)]
+        var west = utc
+        west.timeZone = TimeZone(secondsFromGMT: -8 * 3_600)!
+
+        XCTAssertEqual(sections(clips, byDate: true, byTrick: false).flatMap(\.rows).count, 2)
+        XCTAssertEqual(sections(clips, byDate: true, byTrick: false, calendar: west).flatMap(\.rows).count, 1)
+    }
+
+    /// The grid a row opens reads the row back from its scope, with the row's clips; a scope
+    /// whose clips are gone has no row.
+    func testARowsScopeFindsTheSameRow() {
+        let all = twoDays.all
+        for byDate in [false, true] {
+            for byTrick in [false, true] {
+                for row in sections(all, byDate: byDate, byTrick: byTrick).flatMap(\.rows) {
+                    XCTAssertEqual(TrickGallery.row(for: row.scope, of: all, vocabulary: .seed, calendar: utc), row)
+                }
+            }
+        }
+        let emptyDay = TrickGallery.Scope(filter: .mine, day: utcDay(noon.addingTimeInterval(2 * day)), trickKey: nil)
+        XCTAssertNil(TrickGallery.row(for: emptyDay, of: all, vocabulary: .seed, calendar: utc))
+        let hookOfMine = TrickGallery.Scope(filter: .mine, day: nil, trickKey: "hook")
+        XCTAssertNil(TrickGallery.row(for: hookOfMine, of: all, vocabulary: .seed, calendar: utc))
+    }
+
+    func testAGalleryRowAndGridAreNamedByTrickThenDay() {
+        let all = twoDays.all
+        let date = ProfileAccessibility.galleryDay(utcDay(noon), calendar: utc)
+        let inUTC = Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: utc.timeZone)
+        XCTAssertEqual(date, noon.formatted(inUTC))
+
+        let byBoth = sections(all, byDate: true, byTrick: true)[1].rows[0]
+        XCTAssertEqual(ProfileAccessibility.galleryRowTitle(byBoth, calendar: utc), "Gainer")
+        XCTAssertEqual(ProfileAccessibility.galleryTitle(trick: byBoth.trick, day: byBoth.scope.day, calendar: utc),
+                       "Gainer · \(date)")
+
+        let byDate = sections(all, byDate: true, byTrick: false)[0].rows[1]
+        XCTAssertEqual(ProfileAccessibility.galleryRowTitle(byDate, calendar: utc), date)
+
+        let byNeither = sections(all, byDate: false, byTrick: false)[0].rows[0]
+        XCTAssertEqual(ProfileAccessibility.galleryRowTitle(byNeither, calendar: utc), "All tricks")
+        XCTAssertEqual(ProfileAccessibility.galleryRowLabel(title: "All tricks", count: 3), "All tricks, 3 clips")
+    }
+
+    func testTheGalleryMenuSaysWhoseClipsAndWhichGrouping() {
+        let values = [(true, true), (true, false), (false, true), (false, false)].map { byDate, byTrick in
+            ProfileAccessibility.groupingValue(TrickGallery.Grouping(byDate: byDate, byTrick: byTrick))
+        }
+        XCTAssertEqual(values, ["By date and trick", "By date", "By trick", "Not grouped"])
+        XCTAssertEqual(
+            ProfileAccessibility.galleryOptionsValue(
+                filter: .someoneElse, grouping: TrickGallery.Grouping(byDate: true, byTrick: false)),
+            "Someone else, by date")
+        XCTAssertEqual(
+            ProfileAccessibility.galleryOptionsValue(
+                filter: .mine, grouping: TrickGallery.Grouping(byDate: false, byTrick: false)),
+            "Me, not grouped")
+    }
+
     // MARK: - Achievements page
 
     /// A combo is one clip but a rep of each trick; someone else's clips and unnamed ones count
@@ -358,8 +521,7 @@ final class AchievementsTests: XCTestCase {
 
     func testRowsAndTilesSayWhatTheyHold() {
         XCTAssertEqual(ProfileAccessibility.needsANameLabel(count: 1), "Needs a name, 1 clip")
-        XCTAssertEqual(
-            ProfileAccessibility.galleryRowLabel(trick: Trick(key: "cork", name: "cork"), count: 3), "Cork, 3 clips")
+        XCTAssertEqual(ProfileAccessibility.galleryRowLabel(title: "Cork", count: 3), "Cork, 3 clips")
         let someoneElse = clip(["cork", "gainer"], at: noon, isMe: false)
         XCTAssertEqual(
             ProfileAccessibility.tileLabel(someoneElse, spokenDuration: "1 second", date: "Oct 27", isInPhotos: false),

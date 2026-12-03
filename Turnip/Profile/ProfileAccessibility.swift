@@ -17,8 +17,45 @@ enum ProfileAccessibility {
         String(localized: "Needs a name, \(clipCount(count))")
     }
 
-    static func galleryRowLabel(trick: Trick, count: Int) -> String {
-        "\(trick.title), \(clipCount(count))"
+    static func galleryRowLabel(title: String, count: Int) -> String {
+        "\(title), \(clipCount(count))"
+    }
+
+    /// The gallery menu's value: whose clips it shows, then how it groups them, "Me, by date and
+    /// trick".
+    static func galleryOptionsValue(filter: TrickGallery.Filter, grouping: TrickGallery.Grouping) -> String {
+        let whose = filter == .mine ? String(localized: "Me") : String(localized: "Someone else")
+        return "\(whose), \(groupingValue(grouping).localizedLowercase)"
+    }
+
+    /// The gallery's grouping: "By date and trick".
+    static func groupingValue(_ grouping: TrickGallery.Grouping) -> String {
+        switch (grouping.byDate, grouping.byTrick) {
+        case (true, true): return String(localized: "By date and trick")
+        case (true, false): return String(localized: "By date")
+        case (false, true): return String(localized: "By trick")
+        case (false, false): return String(localized: "Not grouped")
+        }
+    }
+
+    /// A gallery day, as its heading or row says it and a clip's tile does: "1 Dec 2026".
+    static func galleryDay(_ day: DateComponents, calendar: Calendar = .autoupdatingCurrent) -> String {
+        guard let date = calendar.date(from: day) else { return "" }
+        return date.formatted(
+            Date.FormatStyle(date: .abbreviated, time: .omitted, calendar: calendar, timeZone: calendar.timeZone))
+    }
+
+    /// A gallery row's name: its trick, else its day, else "All tricks". A day heading above it
+    /// names its day.
+    static func galleryRowTitle(_ row: TrickGallery.Row, calendar: Calendar = .autoupdatingCurrent) -> String {
+        row.trick?.title ?? galleryTitle(trick: nil, day: row.scope.day, calendar: calendar)
+    }
+
+    /// The title of the grid a gallery row opens, which has no heading above it: its trick and its
+    /// day, "Gainer · 1 Dec 2026", or whichever of the two it has, or "All tricks".
+    static func galleryTitle(trick: Trick?, day: DateComponents?, calendar: Calendar = .autoupdatingCurrent) -> String {
+        let parts = [trick?.title, day.map { galleryDay($0, calendar: calendar) }].compactMap { $0 }
+        return parts.isEmpty ? String(localized: "All tricks") : parts.joined(separator: " · ")
     }
 
     static func levelCardLabel(_ progress: TrickProgress) -> String {

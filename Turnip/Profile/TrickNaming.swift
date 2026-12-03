@@ -55,8 +55,8 @@ enum TrickNaming {
     }
 }
 
-/// The Profile's gallery (`docs/PROFILE_DESIGN.md` §7): saved clips grouped by trick, a combo under
-/// each of its tricks.
+/// The Profile's gallery (`docs/PROFILE_DESIGN.md` §7): saved clips with a name, grouped by trick, a
+/// combo under each of its tricks, and by the day they were recorded, as the user chooses.
 enum TrickGallery {
     struct Group: Identifiable, Hashable {
         let trick: Trick
@@ -64,6 +64,42 @@ enum TrickGallery {
         let clips: [LibraryClip]
 
         var id: String { trick.key }
+    }
+
+    /// How the gallery splits its clips: under a heading per day, and into a row per trick. With
+    /// neither, every clip is in one row.
+    struct Grouping: Hashable {
+        var byDate: Bool
+        var byTrick: Bool
+    }
+
+    /// The clips one gallery row holds and the grid it opens shows: the ones the filter keeps,
+    /// narrowed to one day and to one trick where the gallery groups by them.
+    struct Scope: Hashable {
+        let filter: Filter
+        /// The day's era, year, month and day, the components a session's day is counted by
+        /// (`Achievements.counts`).
+        let day: DateComponents?
+        let trickKey: String?
+    }
+
+    struct Row: Identifiable, Hashable {
+        let scope: Scope
+        /// The row's trick, when the gallery groups by trick.
+        let trick: Trick?
+        /// Newest first, a combo once.
+        let clips: [LibraryClip]
+
+        var id: Scope { scope }
+    }
+
+    /// A day's rows under its heading, when the gallery groups by both; otherwise the gallery's one
+    /// run of rows, with no heading.
+    struct Section: Identifiable, Hashable {
+        let day: DateComponents?
+        let rows: [Row]
+
+        var id: DateComponents? { day }
     }
 
     /// Which clips the gallery shows: the user's own (the default), or the ones marked someone
@@ -79,10 +115,80 @@ enum TrickGallery {
 
     /// One group per trick with a clip the filter keeps, the trick practiced most recently first.
     static func groups(of clips: [LibraryClip], filter: Filter, vocabulary: TrickVocabulary) -> [Group] {
+        groups(of: namedClips(clips, filter: filter, vocabulary: vocabulary))
+    }
+
+    /// The gallery's rows: by day, newest first, when grouped by date, and within a day (or the
+    /// whole gallery) one row per trick as `groups` orders them when grouped by trick, else one
+    /// row. A clip with no name is in no row. Empty when the filter keeps no named clip.
+    static func sections(
+        of clips: [LibraryClip], filter: Filter, grouping: Grouping, vocabulary: TrickVocabulary, calendar: Calendar
+    ) -> [Section] {
+        let named = namedClips(clips, filter: filter, vocabulary: vocabulary)
+        guard !named.isEmpty else { return [] }
+        guard grouping.byDate else {
+            return [Section(day: nil, rows: rows(of: named, filter: filter, day: nil, byTrick: grouping.byTrick))]
+        }
+        let byDay = Dictionary(grouping: named) { day(of: $0.clip, calendar: calendar) }
+        let days = byDay.keys.sorted { lhs, rhs in
+            (calendar.date(from: lhs) ?? .distantPast) > (calendar.date(from: rhs) ?? .distantPast)
+        }
+        guard grouping.byTrick else {
+            return [Section(day: nil, rows: days.flatMap { day in
+                rows(of: byDay[day] ?? [], filter: filter, day: day, byTrick: false)
+            })]
+        }
+        return days.map { day in
+            Section(day: day, rows: rows(of: byDay[day] ?? [], filter: filter, day: day, byTrick: true))
+        }
+    }
+
+    /// The row the gallery shows for `scope`, read the way `sections` builds it, so a grid opened
+    /// from a row holds the row's clips; `nil` once it holds none.
+    static func row(
+        for scope: Scope, of clips: [LibraryClip], vocabulary: TrickVocabulary, calendar: Calendar
+    ) -> Row? {
+        let grouping = Grouping(byDate: scope.day != nil, byTrick: scope.trickKey != nil)
+        return sections(of: clips, filter: scope.filter, grouping: grouping, vocabulary: vocabulary, calendar: calendar)
+            .lazy
+            .flatMap(\.rows)
+            .first { $0.scope == scope }
+    }
+
+    static func day(of clip: LibraryClip, calendar: Calendar) -> DateComponents {
+        calendar.dateComponents([.era, .year, .month, .day], from: clip.recordedAt)
+    }
+
+    /// A clip the filter keeps, with the tricks its names resolve to: at least one.
+    private struct NamedClip {
+        let clip: LibraryClip
+        let tricks: [Trick]
+    }
+
+    private static func namedClips(_ clips: [LibraryClip], filter: Filter, vocabulary: TrickVocabulary) -> [NamedClip] {
+        clips.compactMap { clip in
+            guard filter.keeps(clip) else { return nil }
+            let tricks = TrickNaming.tricks(in: clip.names, vocabulary: vocabulary)
+            return tricks.isEmpty ? nil : NamedClip(clip: clip, tricks: tricks)
+        }
+    }
+
+    private static func rows(of named: [NamedClip], filter: Filter, day: DateComponents?, byTrick: Bool) -> [Row] {
+        guard byTrick else {
+            let clips = named.map(\.clip).sorted(by: newestFirst)
+            return [Row(scope: Scope(filter: filter, day: day, trickKey: nil), trick: nil, clips: clips)]
+        }
+        return groups(of: named).map { group in
+            let scope = Scope(filter: filter, day: day, trickKey: group.trick.key)
+            return Row(scope: scope, trick: group.trick, clips: group.clips)
+        }
+    }
+
+    private static func groups(of named: [NamedClip]) -> [Group] {
         var byTrick: [String: (trick: Trick, clips: [LibraryClip])] = [:]
-        for clip in clips where filter.keeps(clip) {
-            for trick in TrickNaming.tricks(in: clip.names, vocabulary: vocabulary) {
-                byTrick[trick.key, default: (trick, [])].clips.append(clip)
+        for item in named {
+            for trick in item.tricks {
+                byTrick[trick.key, default: (trick, [])].clips.append(item.clip)
             }
         }
         return byTrick.values
