@@ -92,6 +92,33 @@ final class FarmClientTests: XCTestCase {
         }
     }
 
+    func testMalformedAndOutOfRangeRetryAfterHeadersAreClampedOrIgnored() async {
+        let cases: [(String, TimeInterval?)] = [
+            ("-1", nil),
+            ("0", nil),
+            ("-0.0", nil),
+            ("nan", nil),
+            ("inf", nil),
+            ("-inf", nil),
+            ("not-a-number", nil),
+            ("0.5", 1),
+            (" 7 ", 7),
+            ("7200", 3600),
+            ("1e30", 3600)
+        ]
+        for (header, expected) in cases {
+            let reply = ScriptedFarm.Reply(
+                status: 429, body: #"{"error":{"code":"RATE_LIMITED","message":"m"}}"#,
+                headers: ["Retry-After": header])
+            do {
+                _ = try await ScriptedFarm([reply]).client.currentTaxonomy()
+                XCTFail("expected rateLimited for Retry-After: \(header)")
+            } catch {
+                XCTAssertEqual(error as? FarmError, .rateLimited(retryAfter: expected), "header: \(header)")
+            }
+        }
+    }
+
     func testSuggestedNamesGoOnTheirOwn() async throws {
         let farm = ScriptedFarm([.init(status: 202, body: "")])
         try await farm.client.suggestLabels(["raiz", "butterfly twist"], session: "tok")
