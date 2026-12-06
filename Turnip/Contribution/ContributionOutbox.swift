@@ -173,7 +173,7 @@ final class ContributionOutbox: ObservableObject {
         vocabulary: @escaping @MainActor () -> TrickVocabulary,
         now: @escaping () -> Date = Date.init,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
-            try await Task.sleep(nanoseconds: Self.sleepNanoseconds(for: seconds))
+            try await Task.sleep(nanoseconds: ContributionOutbox.sleepNanoseconds(for: seconds))
         }
     ) {
         self.account = account
