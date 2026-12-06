@@ -11,18 +11,34 @@ The plain-language version users and reviewers see is
 Privacy Policy URL in App Store Connect. This doc is the technical source
 it's summarized from — keep both in sync when data handling changes.
 
-## App Store "nutrition label" answers (v1)
+## App Store "nutrition label" answers
 
-These answers describe v1. The contribution code is now built and the
-committed Info.plist points it at the farm (`TURNIP_FARM_ENDPOINT`), so a
-build from this tree makes the calls listed under "Contribution" below:
-**before such a build is submitted, the label, the manifest's collected data
-types and `site/privacy.html` have to change.** The Photos usage string
-already has: it now says Turnip never uploads the videos, not that nothing
-leaves the device. Until then, these are the answers for the release in the
-store.
+The contribution code is built and the committed `Info.plist` points it at the
+farm (`TURNIP_FARM_ENDPOINT`), so a build from this tree makes the calls listed
+under "Contribution" below. `Turnip/Resources/PrivacyInfo.xcprivacy` and
+`site/privacy.html` now reflect Phase 2's opt-in contribution disclosures; **at
+submission time, update App Store Connect's nutrition label from "Data Not
+Collected" to match the manifest's `NSPrivacyCollectedDataTypes` entries**
+(all linked to the user, not used for tracking, for App Functionality):
 
-**Data Not Collected.** The v1 app collects no data, full stop:
+- **Identifiers → User ID** (`NSPrivacyCollectedDataTypeUserID`): the Sign in
+  with Apple per-app `sub` and deterministic `video_id` / clip IDs linked to
+  the account until deletion or 24 months without use.
+- **User Content → Other User Content**
+  (`NSPrivacyCollectedDataTypeOtherUserContent`): confirmed clip windows,
+  vocabulary trick names, label provenance, and standalone name/synonym
+  suggestions.
+- **Other Data → Other Data Types** (`NSPrivacyCollectedDataTypeOtherDataTypes`):
+  whole-session 2D pose keypoint sequences (`TKP1`) for opted-in clips marked as
+  the user. *(If the maintainer elects to classify movement keypoints under
+  Apple's Sensitive Info / biometric data category at submission time, swap this
+  entry to `NSPrivacyCollectedDataTypeSensitiveInfo` in both the manifest and
+  App Store Connect.)*
+
+For the prior on-device-only v1 release (still accurate for the core editing
+path when contribution is off):
+
+**Data Not Collected (v1 / contribution off).** Without opting in to contribution:
 
 - No accounts, no sign-in, no identifiers.
 - No analytics. No third-party crash-reporting SDK; crash/hang metrics arrive
@@ -74,7 +90,11 @@ store.
 ## Privacy manifest (`Turnip/Resources/PrivacyInfo.xcprivacy`)
 
 Declares: no tracking (`NSPrivacyTracking` false, no tracking domains),
-no collected data types, and three required-reason API categories —
+three collected data types for opt-in contribution
+(`NSPrivacyCollectedDataTypeUserID`, `NSPrivacyCollectedDataTypeOtherUserContent`,
+and `NSPrivacyCollectedDataTypeOtherDataTypes`, each linked to the user, not
+used for tracking, and collected for `NSPrivacyCollectedDataTypePurposeAppFunctionality`),
+and three required-reason API categories —
 `NSPrivacyAccessedAPICategoryFileTimestamp` with approved reason `C617.1`
 (the orphan sweep in `PhotoVideoResolver` reads `.creationDateKey` on files
 inside the app's own `tmp/` container),
@@ -284,11 +304,10 @@ empties it. Nothing is written to `Documents/`. No required-reason API was
 added: the Keychain isn't one, and the vocabulary cache and the outbox are read
 and written without file metadata.
 
-What changes before release, and is not decided here: the nutrition label
-(the Apple `sub` and pose keypoints, linked to the account until it is
-deleted, by the user or after 24 months without use, so the label reads
-"linked to you"), `NSPrivacyCollectedDataTypes` in the manifest, and
-`site/privacy.html`. `ITSAppUsesNonExemptEncryption` stays `NO`: HTTPS
+`NSPrivacyCollectedDataTypes` in `PrivacyInfo.xcprivacy` and `site/privacy.html`
+are updated for Phase 2; at submission time, update the App Store Connect
+nutrition label to match (linked to the user until account deletion or 24 months
+without use). `ITSAppUsesNonExemptEncryption` stays `NO`: HTTPS
 only. Contribution is off on EU, EEA and UK App Store storefronts and when
 there is no storefront to read, such as with no App Store account. The
 storefront's country goes with the agreement and each source registration for
@@ -420,9 +439,8 @@ Built (`Turnip/Personalization/`):
   BackgroundTasks is not a required-reason API, so the privacy manifest is
   unchanged.
 
-Planned:
-
-- **`site/privacy.html`** changes when this ships, not before.
+- **`site/privacy.html`** now documents the on-device personalization cache
+  and the "Learn from my clips" toggle alongside Phase 2 contribution.
 
 ## Deferred to v2 / later
 
@@ -439,10 +457,9 @@ Planned:
     deletes the rest linked to the account, such as ones from an earlier
     install (`CONTRIBUTION_DESIGN.md` §5.4).
   - The contribution sheet discloses both once, when the account first
-    agrees, and asks users to contribute only clips of themselves or of
-    people who agreed (`turnip-farm`
-    `BACKEND_DESIGN.md` §1.2.17, §7.1, §8; `CONTRIBUTION_DESIGN.md` §5.4).
-  - `site/privacy.html` needs the same update when contribution ships.
+    agrees, and only clips marked as the user are contributed (`turnip-farm`
+    `BACKEND_DESIGN.md` §1.2.17, §7.1, §8; `CONTRIBUTION_DESIGN.md` §5.4, §8.1).
+  - `site/privacy.html` now reflects this policy for Phase 2.
 - Analytics / crash-reporting consent — `docs/DESIGN.md` decision #7:
   none in v1; crash/hang metrics arrive Apple-mediated under the user's
   own opt-in.
