@@ -35,30 +35,24 @@ Collected" to match the manifest's `NSPrivacyCollectedDataTypes` entries**
   entry to `NSPrivacyCollectedDataTypeSensitiveInfo` in both the manifest and
   App Store Connect.)*
 
-For the prior on-device-only v1 release (still accurate for the core editing
-path when contribution is off):
-
-**Data Not Collected (v1 / contribution off).** Without opting in to contribution:
+**On-device core path (when contribution is off).** Without opting in to
+contribution, no user data is collected or uploaded:
 
 - No accounts, no sign-in, no identifiers.
 - No analytics. No third-party crash-reporting SDK; crash/hang metrics arrive
   Apple-mediated (Xcode Organizer + MetricKit) under the user's own "Share With App
   Developers" opt-in — not declarable as collected data. See `docs/DESIGN.md`
   decision #7.
-- No calls to any Turnip-controlled server in the v1 path. A `URLSession` client
-  for OTA model updates does exist — `Turnip/ModelUpdates/ModelUpdateClient.swift`,
-  the only networking code in `Turnip/` — and it refuses any scheme
-  but `https`, it takes its endpoint as a parameter rather than holding one, and
-  `ModelUpdateService.checkForUpdates` returns on a `nil` base URL before it
-  reaches the client. The app runs that check on launch and on every
-  foreground, and the URL comes from the `TURNIP_MODEL_UPDATE_ENDPOINT`
-  Info.plist key, which now names the farm (`https://turnip.hoie.kim`) — so the
-  app polls the public `GET /api/models/current` manifest on launch and on
-  every foreground. That request carries no identifier, no account, and no
-  sign-in, and before the farm promotes its first model it answers 404
-  NO_MODEL and nothing further happens. The client's own test exercises the
-  `https` guard without issuing a request.
-  Bytes do cross the network when PhotoKit downloads an iCloud-only video
+- Two unauthenticated public HTTPS `GET` checks run on `https://turnip.hoie.kim`
+  even when contribution is off: `Turnip/ModelUpdates/ModelUpdateClient.swift`
+  polls `GET /api/models/current` on launch and on every foreground (controlled
+  by `TURNIP_MODEL_UPDATE_ENDPOINT`; it refuses any scheme but `https`, returns
+  on a `nil` base URL, and gets `404 NO_MODEL` until a model is promoted), and
+  `Turnip/Contribution/FarmClient.swift` polls `GET /api/taxonomy/current` on
+  launch, foreground, and Name Clips open at most every six hours (controlled by
+  `TURNIP_FARM_ENDPOINT`). Neither request carries an account token or user
+  identifier; see "Contribution" below.
+  Bytes also cross the network when PhotoKit downloads an iCloud-only video
   (`isNetworkAccessAllowed` in `PhotoVideoResolver`/`ThumbnailLoader`) — from
   the user's own iCloud, through a system framework. Videos are read from the
   Photos library the user grants access to, processed on-device by the bundled
@@ -85,7 +79,8 @@ path when contribution is off):
   own library, not data leaving the device. Saved clips' trick names, whether each shows
   the user, and the Profile's achievements are kept in an on-device library
   ("The clip library and the Profile" below) and never sent anywhere.
-- Nothing is uploaded, shared, or transmitted to any Turnip-controlled server.
+- No videos, clips, keypoints, or user identifiers are uploaded when
+  contribution is off.
 
 ## Privacy manifest (`Turnip/Resources/PrivacyInfo.xcprivacy`)
 
@@ -260,7 +255,7 @@ The OTA model-update client now on `main` refuses any scheme but `https`, which
 is exempt as well, so the flag stays `NO` once an endpoint is configured.
 Revisit only if non-exempt encryption or non-HTTPS networking is introduced.
 
-## Contribution (built; changes the answers above before it ships)
+## Contribution (built)
 
 What a build with `TURNIP_FARM_ENDPOINT` set sends to the farm
 (`CONTRIBUTION_DESIGN.md` §5, §8), all over HTTPS through an ephemeral

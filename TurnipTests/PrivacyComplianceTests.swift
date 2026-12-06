@@ -27,6 +27,7 @@ final class PrivacyComplianceTests: XCTestCase {
 
         let collected = try XCTUnwrap(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
         let declaredTypes = Set(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String })
+        XCTAssertEqual(collected.count, declaredTypes.count, "manifest must not have duplicate or untyped entries")
         XCTAssertEqual(declaredTypes, [
             "NSPrivacyCollectedDataTypeUserID",
             "NSPrivacyCollectedDataTypeOtherUserContent",
