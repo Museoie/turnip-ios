@@ -1003,4 +1003,26 @@ final class ContributionOutboxTests: XCTestCase {
 
         XCTAssertEqual(outbox.waitingClipCount, 3)
     }
+
+    func testSleepNanosecondsHandlesNonFiniteNegativeAndHugeWaits() {
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: .nan), 0)
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: -.infinity), 0)
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: -1), 0)
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: 0), 0)
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: 0.5), 500_000_000)
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: 7), 7_000_000_000)
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: 3600), 3_600_000_000_000)
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: 1e30), 3_600_000_000_000)
+        XCTAssertEqual(ContributionOutbox.sleepNanoseconds(for: .infinity), 3_600_000_000_000)
+    }
+
+    func testMalformedRetryAfterFallsBackToExponentialBackoff() async {
+        let farm = ScriptedFarm([Self.refusal(429, "RATE_LIMITED", headers: ["Retry-After": "-1"])])
+        let outbox = outbox(account(client: farm.client))
+
+        await outbox.enqueue(Self.source())
+        await eventually("the rate-limited attempt backs off") { waits.delays.count == 1 }
+
+        XCTAssertEqual(waits.delays, [30])
+    }
 }

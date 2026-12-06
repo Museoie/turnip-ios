@@ -206,13 +206,24 @@ struct FarmClient: Sendable {
         if let known = errorsByCode[code] { return known }
         switch code {
         case "RATE_LIMITED":
-            let retryAfter = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
-            return .rateLimited(retryAfter: retryAfter)
+            return .rateLimited(retryAfter: retryAfter(from: response.value(forHTTPHeaderField: "Retry-After")))
         case "UNKNOWN_LABEL":
             return .unknownLabel(names: envelope?.error.details?.names ?? [])
         default:
             return .rejected(code: code, message: envelope?.error.message ?? code)
         }
+    }
+
+    static let retryAfterRange: ClosedRange<TimeInterval> = 1...3600
+
+    /// Parses a server `Retry-After` delay in seconds and clamps it to `retryAfterRange`.
+    /// Non-finite, non-positive, or unparseable headers return `nil` so callers use their own backoff.
+    static func retryAfter(from header: String?) -> TimeInterval? {
+        guard let raw = header?.trimmingCharacters(in: .whitespaces),
+              let seconds = TimeInterval(raw),
+              seconds.isFinite, seconds > 0
+        else { return nil }
+        return min(max(seconds, retryAfterRange.lowerBound), retryAfterRange.upperBound)
     }
 
     /// The codes whose case carries nothing from the response.

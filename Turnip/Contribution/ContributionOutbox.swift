@@ -173,7 +173,7 @@ final class ContributionOutbox: ObservableObject {
         vocabulary: @escaping @MainActor () -> TrickVocabulary,
         now: @escaping () -> Date = Date.init,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            try await Task.sleep(nanoseconds: Self.sleepNanoseconds(for: seconds))
         }
     ) {
         self.account = account
@@ -445,9 +445,19 @@ final class ContributionOutbox: ObservableObject {
         isRateLimited = false
     }
 
+    nonisolated static let maximumBackoff: TimeInterval = 3600
+
     /// Doubles from 30 seconds to an hour.
     static func backoff(afterFailedPasses passes: Int) -> TimeInterval {
-        min(30 * pow(2, Double(max(passes, 1) - 1)), 3600)
+        min(30 * pow(2, Double(max(passes, 1) - 1)), maximumBackoff)
+    }
+
+    /// Converts a wait in seconds to `Task.sleep` nanoseconds without trapping on negative,
+    /// non-finite, or out-of-range values.
+    nonisolated static func sleepNanoseconds(for seconds: TimeInterval) -> UInt64 {
+        guard !seconds.isNaN, seconds > 0 else { return 0 }
+        let clamped = min(seconds, maximumBackoff)
+        return UInt64((clamped * 1_000_000_000).rounded(.towardZero))
     }
 
     static func disposition(of error: Error) -> Disposition {
