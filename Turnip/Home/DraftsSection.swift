@@ -21,6 +21,13 @@ struct DraftsSection: View {
     @State private var pendingDeletion: Draft?
 
     var body: some View {
+        // Nothing at all with no draft, so the grid sits under the wordmark as it always has.
+        if !drafts.drafts.isEmpty {
+            section
+        }
+    }
+
+    private var section: some View {
         // A minute at a time, so each tile's time left counts down and a draft past its day leaves
         // the row on time, ahead of the purge that deletes its files as the app next comes back.
         TimelineView(.periodic(from: .now, by: 60)) { context in

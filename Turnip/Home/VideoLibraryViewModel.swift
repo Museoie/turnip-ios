@@ -468,7 +468,9 @@ final class VideoLibraryViewModel: ObservableObject {
     /// analysis reuses what is kept in the draft's own pose archive and "Clip it" picks its clips
     /// back up. Holds the cover's resolving state while the analysis is read, as a tapped tile does
     /// while it resolves.
-    func reopen(_ draft: Draft) {
+    func reopen(_ tapped: Draft) {
+        // The store's own, which may be a moment ahead of the row's.
+        let draft = drafts.draft(tapped.id) ?? tapped
         guard resolution == nil else { return }
         errorMessage = nil
         resolution = Resolution(assetIdentifier: draft.assetIdentifier, downloadProgress: nil)

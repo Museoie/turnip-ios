@@ -29,6 +29,7 @@ final class DraftStore: ObservableObject {
     private var all: [UUID: Draft] = [:]
     /// The drafts open on Home's cover, which expiry passes over until they close.
     private var openIDs: Set<UUID> = []
+    private var publishIsScheduled = false
 
     private nonisolated static let logger = Logger(subsystem: "com.hoiekim.turnip", category: "DraftStore")
 
@@ -68,27 +69,41 @@ final class DraftStore: ObservableObject {
     // MARK: - Writing
 
     /// Makes a draft of a take that just stopped recording, moving its file in from wherever the
-    /// camera wrote it. The file is in the draft's folder, and the draft written, before this
-    /// returns, so a kill from here on leaves the take on Home's Drafts row.
+    /// camera wrote it. The move and a first write of the draft happen together, with nothing to
+    /// wait on between them, so from the moment the take leaves where the camera wrote it a kill
+    /// leaves it on Home's Drafts row. Its length is read after, and the draft written again.
     func create(movingTakeAt source: URL) async throws -> Draft {
         guard let directory else { throw DraftStoreError.noStorage }
-        let seconds = (try? await AVURLAsset(url: source).load(.duration).seconds) ?? 0
-        let duration = seconds.isFinite ? max(seconds, 0) : 0
-        let draft = Draft(id: UUID(), recordedAt: now().addingTimeInterval(-duration), duration: duration)
+        let stoppedAt = now()
+        var draft = Draft(id: UUID(), recordedAt: stoppedAt, duration: 0)
         let fileManager = FileManager.default
         let folder = directory.appendingPathComponent(draft.id.uuidString, isDirectory: true)
+        let take = folder.appendingPathComponent("take.mov")
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         Self.excludeFromBackup(directory)
         do {
-            try fileManager.moveItem(at: source, to: folder.appendingPathComponent("take.mov"))
-            try write(draft)
+            try fileManager.moveItem(at: source, to: take)
         } catch {
-            // The take goes back where it was, for the caller to save to Photos instead.
-            try? fileManager.moveItem(at: folder.appendingPathComponent("take.mov"), to: source)
             try? fileManager.removeItem(at: folder)
             throw error
         }
+        do {
+            try write(draft)
+        } catch {
+            // The take goes back where it was, for the caller to save to Photos instead. Should it
+            // not move, it stays in the folder rather than going with it.
+            if (try? fileManager.moveItem(at: take, to: source)) != nil {
+                try? fileManager.removeItem(at: folder)
+            }
+            throw error
+        }
         all[draft.id] = draft
+        let seconds = (try? await AVURLAsset(url: take).load(.duration).seconds) ?? 0
+        if seconds.isFinite, seconds > 0, all[draft.id] != nil {
+            draft = Draft(id: draft.id, recordedAt: stoppedAt.addingTimeInterval(-seconds), duration: seconds)
+            all[draft.id] = draft
+            try? write(draft)
+        }
         publish()
         return draft
     }
@@ -135,7 +150,8 @@ final class DraftStore: ObservableObject {
     }
 
     /// Changes the draft and writes it at once: a kill a moment later keeps the change. A draft
-    /// already gone is left gone.
+    /// already gone is left gone. The Drafts row hears of it a moment later
+    /// (`schedulePublish()`): a clip list writes its draft as SwiftUI makes the list.
     func update(_ id: UUID, _ change: (inout Draft) -> Void) {
         guard var draft = all[id] else { return }
         change(&draft)
@@ -146,14 +162,16 @@ final class DraftStore: ObservableObject {
         } catch {
             Self.logger.error("Writing a draft failed: \(error.localizedDescription, privacy: .public)")
         }
-        publish()
+        schedulePublish()
     }
 
     /// Marks the draft done with — saved, or deleted by the user — so it leaves the Drafts row at
     /// once and its files go when its screen closes (`close(_:)`), or now when none is open on it.
     func finish(_ id: UUID) {
         update(id) { $0.isFinished = true }
-        if !openIDs.contains(id) {
+        if openIDs.contains(id) {
+            publish()
+        } else {
             remove(id)
         }
     }
@@ -223,6 +241,16 @@ final class DraftStore: ObservableObject {
             try? FileManager.default.removeItem(at: folder)
         }
         publish()
+    }
+
+    /// Publishes on the main actor's next turn, once however many changes come before it.
+    private func schedulePublish() {
+        guard !publishIsScheduled else { return }
+        publishIsScheduled = true
+        Task { @MainActor [weak self] in
+            self?.publishIsScheduled = false
+            self?.publish()
+        }
     }
 
     private func publish() {
