@@ -16,6 +16,32 @@ final class PrivacyComplianceTests: XCTestCase {
             "PrivacyInfo.xcprivacy must be copied into the app bundle — the manifest is fiction without it")
     }
 
+    func testPrivacyManifestDeclaresPhase2CollectedDataTypes() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let data = try Data(contentsOf: url)
+        let manifest = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+
+        XCTAssertEqual(manifest["NSPrivacyTracking"] as? Bool, false)
+        XCTAssertEqual(manifest["NSPrivacyTrackingDomains"] as? [String], [])
+
+        let collected = try XCTUnwrap(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let declaredTypes = Set(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String })
+        XCTAssertEqual(collected.count, declaredTypes.count, "manifest must not have duplicate or untyped entries")
+        XCTAssertEqual(declaredTypes, [
+            "NSPrivacyCollectedDataTypeUserID",
+            "NSPrivacyCollectedDataTypeOtherUserContent",
+            "NSPrivacyCollectedDataTypeOtherDataTypes"
+        ])
+        for entry in collected {
+            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool, true)
+            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
+            XCTAssertEqual(
+                entry["NSPrivacyCollectedDataTypePurposes"] as? [String],
+                ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+        }
+    }
+
     /// `docs/PRIVACY.md` asserts `ITSAppUsesNonExemptEncryption` is `NO`; assert the same thing
     /// the submitter will be asked, against the shipped plist.
     func testExportComplianceFlagIsNo() {
