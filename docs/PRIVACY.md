@@ -5,11 +5,14 @@ time, so nobody has to reverse-engineer them later. v1 is the fully
 on-device release; anything that changes with v2 (upload, accounts) is
 marked as such below.
 
-The plain-language version users and reviewers see is
-[`site/privacy.html`](../site/privacy.html), published at
-<https://hoiekim.github.io/turnip-ios/privacy.html> and used as the
-Privacy Policy URL in App Store Connect. This doc is the technical source
-it's summarized from — keep both in sync when data handling changes.
+The plain-language version users and reviewers see is authored in
+[`site/privacy.html`](../site/privacy.html) (mirrored on GitHub Pages at
+<https://hoiekim.github.io/turnip-ios/privacy.html>) and ported into
+`turnip-farm` (`src/client/pages/Privacy.tsx`), served at
+<https://turnip.hoie.kim/privacy> and used as the Privacy Policy URL in App
+Store Connect (with <https://turnip.hoie.kim/> as Marketing URL and
+<https://turnip.hoie.kim/support> as Support URL). This doc is the technical
+source it's summarized from — keep both in sync when data handling changes.
 
 ## App Store "nutrition label" answers
 
