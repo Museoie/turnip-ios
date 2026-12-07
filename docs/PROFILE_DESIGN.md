@@ -121,8 +121,12 @@ Rules (the farm and ML docs rely on 2, 3 and 6):
 - **Source** — one per video that produced at least one saved clip:
   - `source_asset_id`: the original's `PHAsset.localIdentifier` (never
     leaves the device), and `source_cloud_id`, its `PHCloudIdentifier`
-    once Photos has one (§3.2);
-  - `recorded_at` (`PHAsset.creationDate`), duration, analysis rate;
+    once Photos has one (§3.2). A camera take whose original was left
+    out of Photos at save (Discard, `UIUX.md` §3) has none: its
+    `source_asset_id` is the draft's own `turnip-draft:<uuid>`, which
+    no Photos asset has, and it has no cloud identifier;
+  - `recorded_at` (`PHAsset.creationDate`, or when the draft's take was
+    recorded for one not in Photos), duration, analysis rate;
   - the pose sequence (§2.2);
   - `location`, copied from `PHAsset.location` when the asset has one,
     because the user may delete the original from Photos later;
@@ -214,7 +218,7 @@ Rules (the farm and ML docs rely on 2, 3 and 6):
 |---|---|---|---|
 | `clip_id` | UUIDv4 | by the app, at clip creation | only when the clip is contributed |
 | `export_asset_id` | the saved clip's `localIdentifier` | by Photos, at save | never |
-| `source_asset_id` | the original's `localIdentifier` | by Photos | never |
+| `source_asset_id` | the original's `localIdentifier`, or a discarded draft's own | by Photos, or by the app for a draft | never |
 | `export_cloud_id`, `source_cloud_id` | the same assets' `PHCloudIdentifier` | by iCloud Photos, read after save | never |
 | `source_id` | SHA-256 per `CONTRIBUTION_DESIGN.md` §1 | by the app, on first contribution | when contributed |
 

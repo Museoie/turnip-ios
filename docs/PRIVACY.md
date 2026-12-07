@@ -73,7 +73,8 @@ contribution, no user data is collected or uploaded:
   without guessing from the picture; this is the device-motion API, which
   needs no `NSMotionUsageDescription` and raises no prompt (unlike the
   pedometer and activity APIs), and the angles live only inside the user's
-  own video file in their Photos library. While the camera's preview is on
+  own video file: in their Photos library, or in the app's own storage while
+  the take is a draft ("Camera and microphone" below). While the camera's preview is on
   screen, recording or not, the same gravity readings turn the level
   indicator drawn over it (`Turnip/Camera/CameraLevel.swift`); those are
   drawn and dropped, never written anywhere. If the user
@@ -160,10 +161,23 @@ require a manifest/signature. If a dependency is added, check both.
   `CameraAccessState` treats them as one grant. `NSCameraUsageDescription`
   and `NSMicrophoneUsageDescription` explain each in plain language.
 - Video and audio go only into the take's movie file,
-  `tmp/turnip-recording-<uuid>.mov`, which is saved to Photos through
-  `ClipPhotosSaver` and then deleted (`RootTabView.handleRecorded`). If
-  the save fails, the file stays in `tmp/` rather than destroying the
-  user's only copy of the footage.
+  `tmp/turnip-recording-<uuid>.mov`, which moves, the moment recording
+  stops, into the app's own storage as a draft
+  (`Application Support/Drafts/<uuid>/take.mov`, `DraftStore`,
+  `RootTabView.handleRecorded`). The draft's folder also holds its state
+  (`draft.json`: when it was recorded, its clips' windows, framing and
+  names, and the Photos identifiers of what Save Clips already saved), the
+  analysis its clips were cut from (`analysis.json`: keypoints, never
+  video), and the pose scored of it (`Pose/`, "Kept pose analysis" below).
+  `Drafts/` is excluded from device backups. A take reaches Photos only
+  through Save Clips, and only when the user keeps the original on Clip
+  List (`docs/UIUX.md` §3). A draft is deleted once Save Clips has saved
+  everything, when the user deletes it, or a day after it was recorded:
+  nothing runs in the background, so an expired draft goes the next time
+  the app starts or comes to the foreground. It never leaves the device.
+- Should no draft be possible, the file is saved to Photos through
+  `ClipPhotosSaver` and then deleted. If that save fails, the file stays in
+  `tmp/` rather than destroying the user's only copy of the footage.
 - Live pose inference reads frames from the same capture session, and
   the roll track and the level indicator read Core Motion's device motion
   (all described above); none adds a permission prompt of its own.
@@ -208,9 +222,10 @@ require a manifest/signature. If a dependency is added, check both.
   holds at most a 64 KB buffer in memory instead of the whole take. A partial
   that reaches Processing stays on disk in the eight-take store until it is
   evicted. It never leaves the device, is never backed up, and is deleted at
-  end of use or swept at the next launch. Once the take is in Photos, a copy
-  of what live inference scored, all of the take or part, is kept with the
-  video's pose ("Kept pose analysis" below).
+  end of use or swept at the next launch. A copy of what live inference
+  scored, all of the take or part, is kept with the draft's pose, and with
+  the video's once Save Clips keeps the take in Photos ("Kept pose analysis"
+  below).
 - **Offline run scratch.** Processing a take from the file scores it the same
   way and streams the scored frames to a `tmp/` scratch file
   (`turnip-live-pose-<uuid>.bin`) instead of holding them in memory, so a long
@@ -246,6 +261,10 @@ require a manifest/signature. If a dependency is added, check both.
   (`isExcludedFromBackup`), since it can always be scored again from the video.
 - **How long.** Until the app is deleted. Nothing in the app deletes an entry: a video
   deleted from Photos leaves its entry behind, and one analyzed again replaces its own.
+- **A draft's.** A camera take still a draft keeps its pose the same way, in an archive
+  of its own in its folder (`Application Support/Drafts/<uuid>/Pose/`), which goes with
+  the draft. When Save Clips keeps the take in Photos, its entry is copied into
+  `VideoPoses/` under the new asset's identifier.
 - **Where it goes.** Nowhere: it is read only by the app's own analysis. A contribution
   sends the pose of the clips it lists, as before ("Contribution" below), not this.
 

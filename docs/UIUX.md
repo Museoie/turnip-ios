@@ -1,5 +1,11 @@
 # Turnip — UI/UX Flow (v1 MVP)
 
+*Rev 46 · 2026-12-07 · A camera take stays out of Photos until Save Clips: it
+is a draft in the app's own storage from the moment recording stops, kept a
+day, and Home lists drafts above the videos (§1, §1b). A draft's Clip List
+leads with an Original tile, Keep or Discard (Discard to start), and Save
+Clips saves the take too only on Keep (§3, decision 14).*
+
 *Rev 45 · 2026-12-07 · Processing (§2) gets a trash beside "Clip it" that
 deletes the video from Photos, with Photos' own confirmation as the only
 question, and slides the next video in the grid into its place.*
@@ -473,6 +479,17 @@ and on a wider screen as many tiles at least 128 pt wide as fit, up to six
 glyph on a plain square, edge to edge like the video tiles — which slides
 the camera up over everything (§1b). It leads the grid even with no videos,
 the empty state's message under it, so recording one is always a tap away.
+Above the grid, under the wordmark, a **Drafts** section lists the camera's
+takes not yet saved (§1b, `DraftsSection`), the most recent first, in the
+grid's own columns, headed "Drafts" with "Deleted a day after recording"
+across from it, and a "Videos" heading under it leads the grid. With no draft
+the section and both headings are gone. A draft's tile is the take's first
+frame with its length in the corner a video tile has it, and its time left
+("23h left", then "59m left") in the opposite one, counting down a minute at
+a time. A tap flies it open the way a video tile opens, onto where the draft
+was left: Clip List with its clips when it got there analyzed, Processing
+otherwise. A long press offers Delete Draft, which asks first ("The video
+hasn't been saved to Photos.").
 The "Turnip" wordmark (one image of
 the app mark and the title, 36 pt tall) heads the grid as
 scroll content, leading-aligned, so it scrolls away with the tiles rather
@@ -601,7 +618,7 @@ default empty state, so it never reads as "your library is empty."
   its configuration, the pose model and the lens, format and zoom the user
   picked stay for the launch, so reopening resumes rather than rebuilds. With
   Photos access denied or not yet given there is no grid, and so no camera
-  tile: a take couldn't reach the app without that access anyway.
+  tile: Save Clips couldn't put a take's clips anywhere without that access.
   A finished take drops it at once and opens over Home the way a tapped tile
   does (see "A gesture and its button play one animation" for why at once).
 - Needs `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`
@@ -639,18 +656,31 @@ default empty state, so it never reads as "your library is empty."
   the recorded picture. It needs no permission prompt and leaves the device
   only inside the user's own video file. The editor's Auto rotate (§4)
   levels an in-app take by it, instead of guessing from the picture.
-- A finished recording is saved to the Photos library (via the same
-  `ClipPhotosSaver` the clips' save uses) rather than kept as a private file —
-  that turns it into an ordinary `PHAsset`, so it re-enters the flow the
-  way a tapped gallery tile does: `RootTabView` calls
-  `VideoLibraryViewModel.select(_:detectedClips:)` on the newly-created
-  asset and switches to the gallery tab. When live inference covered the
-  whole take, its clips travel with the selection — with the scored
-  frames they were cut from, which the editor's crop fits need — and the
-  take lands on Clip List directly (§3) with no analysis step; otherwise it lands on
-  Processing's idle state as if the user had tapped a tile, carrying the
-  frames live inference did score, so "Analyze clips" analyzes only the
-  stretches it missed and its progress starts where live inference left off.
+- A finished recording is not saved to Photos (Rev 46, decision 14). It
+  becomes a **draft** (`DraftStore`): the take moves into the app's own
+  storage (`Application Support/Drafts`, out of device backups) the moment
+  recording stops, and only Save Clips writes to Photos (§3). Since the take
+  is a file of the app's own from then on, a kill at any point leaves it on
+  Home's Drafts row (§1), where it reopens as it was left. The draft keeps the
+  clips as Clip List last left them, the Original tile's choice, the analysis
+  the clips were cut from, and what Save Clips already put in Photos, so a
+  save cut short resumes without writing a clip twice. It goes once Save
+  Clips has saved everything, once the user deletes it, or a day after it was
+  recorded: the app runs nothing in the background, so an expired draft goes
+  the next time the app starts or comes back, and one open on screen as its
+  day ends waits until its screen closes.
+- The draft opens over Home the way a tapped tile does (`RootTabView`,
+  `VideoLibraryViewModel.open(_:detectedClips:partialPose:)`). When live
+  inference covered the whole take, its clips travel with it — with the
+  scored frames they were cut from, which the editor's crop fits need — and
+  the take lands on Clip List directly (§3) with no analysis step; otherwise
+  it lands on Processing's idle state as if the user had tapped a tile,
+  carrying the frames live inference did score, so "Analyze clips" analyzes
+  only the stretches it missed and its progress starts where live inference
+  left off. Those frames are kept in the draft's own pose archive, so a
+  reopened draft's analysis reuses them too.
+- Should no draft be possible (no storage for it), the take is saved to
+  Photos as it stops, as it was before drafts, so it is never lost.
 
 ### 2. Processing
 
@@ -733,7 +763,9 @@ default empty state, so it never reads as "your library is empty."
   would bring it, or the previous one at the grid's end, and with neither the
   screen shrinks back to Home. A failed delete says why in an alert. Clips
   already saved from the video are videos of their own, and stay in Photos and
-  the Profile.
+  the Profile. On a draft (§1b), which Photos has no prompt for, the screen
+  asks itself ("Delete Draft?"), then deletes the draft and shrinks back to
+  Home: a draft has no neighbors to slide in.
 
 ### 3. Clip List
 
@@ -756,7 +788,21 @@ Retired into Name Clips on 2026-10-27 (Rev 21) and back in front of it since
   down to the length's size, all on one line: where they run out of room the
   last chip shown is cut short with an ellipsis and any after it are left out
   (VoiceOver reads them all in the tile's label). A video analyzed following everyone has a tile per person's
-  trick, each framing its own person. The original video has no tile.
+  trick, each framing its own person. The original video has no tile, except
+  for a camera take still a draft (§1b).
+- A draft's grid leads with an **Original** tile: a still of the take a
+  quarter of the way in, captioned "Original" and what Save Clips does with
+  it, "Keep" or "Discard". Discard to start, which dims the still and badges
+  it with a trash can; a tap switches to Keep, a green checkmark, and back.
+  Save Clips then saves the take to Photos before any clip, dated when it was
+  recorded, and the clips name it as their source in the Profile; on Discard
+  the take never reaches Photos and the clips name the draft. Once Save Clips
+  has saved the take or any clip the choice holds (the tile reads "Saved" on
+  a kept take), so every clip of the take names one source. A take that
+  fails to save stops the save before any clip, for a retry from the take.
+  The tile isn't a clip: it doesn't open Name Clips, isn't selected or
+  filtered, and dims while the grid selects. VoiceOver reads it as one
+  button, "Original video", with Keep, Discard or Saved as its value.
 - Tapping a tile pushes Name Clips (§3a) on that tile's clip, which pages
   through the rest from there; its back chevron comes back here. The tiles
   pause while Name Clips covers the grid. Name Clips and the grid share the
@@ -813,11 +859,15 @@ Retired into Name Clips on 2026-10-27 (Rev 21) and back in front of it since
 - With no clip — a run that found none, every clip removed, or a video that
   arrived by "Clip it" — the screen says "No tricks found" (the first) or
   "No clips yet" (the others) over "Add a clip, then trim it to the trick in
-  the editor". The bottom bar offers a full-width "Analyze clips", which pops
+  the editor", a draft's Original tile in place of the icon above them. The
+  bottom bar offers a full-width "Analyze clips", which pops
   back to Processing and runs the analysis there (§2), and a quieter "Clip
   manually" under it, which adds a clip the way the header's "+" does. A camera
   take that lands here directly has no Processing screen under it and has
-  already been analyzed, so its bar offers "Clip manually" alone.
+  already been analyzed, so its bar offers "Clip manually" alone. A draft with
+  no clip and its Original tile on Keep offers "Save Video" in "Analyze
+  clips"' place, which saves the take alone and finishes the draft; Discard
+  brings "Analyze clips" back.
 - VoiceOver reads the grid's count on entry ("4 clips", or "4 of 9 clips
   shown" while a filter is on), each tile as one
   element ("Clip 2 of 4, 2.4 seconds, named cork and gainer", with the
@@ -1472,4 +1522,16 @@ Resolved 2026-09-04.
    Decision 9's cost — the grid's players decoding behind Name Clips —
    is met by pausing the tiles while Name Clips is pushed. Not brought back:
    the original video's tile, a trash button on each tile, and "Save
-   without names".
+   without names". *The original's tile came back 2026-12-07 for a camera
+   take still a draft (decision 14), as Keep or Discard rather than a
+   trash.*
+14. **Camera takes are drafts until Save Clips → Changed.** Recorded
+   2026-12-07 (Rev 46): a take no longer goes to Photos as recording stops
+   (decision 5). It is kept in the app's own storage as a draft (§1b) the
+   moment it stops, so a kill can't lose it, and Save Clips is the one thing
+   that writes to Photos. A draft's Clip List leads with an Original tile,
+   Discard to start: only a take the user keeps reaches Photos, saved before
+   its clips and named their source. Leaving the list keeps the draft, and
+   Home's Drafts row reopens it where it was left. A draft is deleted a day
+   after it was recorded. A draft whose take can't be written falls back to
+   Photos as before.
