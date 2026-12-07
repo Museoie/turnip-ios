@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 
 /// The geometry behind Processing's swipe-to-browse: how far the page follows the finger
 /// while a drag is in progress, and which neighbor — if any — letting go commits to. Kept
@@ -70,5 +71,35 @@ enum BrowseSwipe {
         case .previous: return hasPrevious
         case .next: return hasNext
         }
+    }
+}
+
+extension BrowseSwipe {
+    /// The slide that settles a swiped page once the finger lifts — onto the neighbor it turned
+    /// to, or back to rest — played both by `withAnimation` and by the paged view itself
+    /// (`View.animation(for:)` below, attached over the pages).
+    ///
+    /// `withAnimation` alone isn't enough: when the finger lifts in the same frame as its last
+    /// move, the drag's final `onChanged` writes the page's offset unanimated alongside
+    /// `onEnded`'s settle, and the page cuts straight to where it settles. An animation attached
+    /// to the view and keyed on a value only a settle changes still animates that frame.
+    struct Settle: Equatable {
+        private(set) var animation: Animation?
+        /// Bumped by every settle, so one with the same curve as the last still reads as a change.
+        private var count = 0
+
+        /// Makes `change` with `animation` as a settle.
+        mutating func play(_ animation: Animation, _ change: () -> Void) {
+            self.animation = animation
+            count += 1
+            withAnimation(animation, change)
+        }
+    }
+}
+
+extension View {
+    /// Animates what `settle`'s latest `play` changed beneath this view, with its animation.
+    func animation(for settle: BrowseSwipe.Settle) -> some View {
+        animation(settle.animation, value: settle)
     }
 }
