@@ -1,5 +1,9 @@
 # Turnip — UI/UX Flow (v1 MVP)
 
+*Rev 45 · 2026-12-07 · Processing (§2) gets a trash beside "Clip it" that
+deletes the video from Photos, with Photos' own confirmation as the only
+question, and slides the next video in the grid into its place.*
+
 *Rev 44 · 2026-12-07 · The Profile's gallery opens grouped by date and by
 trick, each day's rows under its date; either grouping can be turned off from
 its menu (`PROFILE_DESIGN.md` §7).*
@@ -720,6 +724,16 @@ default empty state, so it never reads as "your library is empty."
   drag to it. And the Profile/Home pager ("Root navigation") is switched off while this
   screen (or Clip List, Name Clips or the editor) is open over Home, because its swipe would
   otherwise take every horizontal drag before this screen saw it.
+- A trash button sits beside "Clip it" while idle (down the vertical bar on
+  iPhone Duo, under the scissors) and deletes the video from Photos. Photos'
+  own "Allow Turnip to delete this video?" is the only question: the app adds
+  none of its own, since iOS asks before any app deletes from Photos and no
+  app can skip it. Declining keeps the video and the screen. Once it is
+  deleted, the next video in the grid slides into its place as a swipe left
+  would bring it, or the previous one at the grid's end, and with neither the
+  screen shrinks back to Home. A failed delete says why in an alert. Clips
+  already saved from the video are videos of their own, and stay in Photos and
+  the Profile.
 
 ### 3. Clip List
 

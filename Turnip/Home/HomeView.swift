@@ -222,6 +222,7 @@ struct HomeView: View {
                         // the background) is harmless — it just dims an already-paused video.
                         browsingNeighbor: viewModel.resolution,
                         cancelBrowsing: viewModel.cancelSelection,
+                        trash: VideoTrash(asksFirst: false) { await viewModel.trash(video) },
                         onRequestClose: handlers.onRequestClose,
                         dismissGestureHooks: .init(
                             onChanged: handlers.dismissTranslationChanged,

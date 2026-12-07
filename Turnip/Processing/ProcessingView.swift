@@ -60,6 +60,9 @@ struct ProcessingView<Destination: View>: View {
     let browsingNeighbor: VideoLibraryViewModel.Resolution?
     /// Cancels a browse in progress. Nil (never shown) in previews and the screenshot harness.
     let cancelBrowsing: (() -> Void)?
+    /// What the trash beside "Clip it" does. Nil in previews and the screenshot harness, which
+    /// show no trash.
+    let trash: VideoTrash?
     /// Intercepts the back/cancel control's close instead of calling `dismiss()` directly, so
     /// a presenter can animate its own reverse transition before the cover actually goes away.
     /// `nil` (the default) falls back to `dismiss()`, unchanged for `ScreenshotHarness`/previews.
@@ -154,6 +157,16 @@ struct ProcessingView<Destination: View>: View {
     /// `@GestureState` rather than a plain flag so a system-cancelled drag (an incoming call,
     /// Control Center) still resets it even though `onEnded` never fires for one.
     @GestureState private var isDragTouchActive = false
+    /// The trash's own question, for a video nothing outside the app asks about (`VideoTrash`).
+    @State private var isConfirmingTrash = false
+    /// From the trash's delete starting until it has come to something: the trash spins, and
+    /// the swipe and the other controls wait.
+    @State private var isTrashing = false
+    @State private var trashFailure: String?
+    /// The side the page is sliding away to after the trash deleted its video. That neighbor's
+    /// page stays in the strip for the slide, though the library, without the deleted video,
+    /// no longer reports it beside this one.
+    @State private var trashDirection: BrowseSwipe.Direction?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
     /// iPhone Duo's vertical bar, which the corner controls go down instead.
@@ -179,6 +192,7 @@ struct ProcessingView<Destination: View>: View {
         next: BrowseNeighbor? = nil,
         browsingNeighbor: VideoLibraryViewModel.Resolution? = nil,
         cancelBrowsing: (() -> Void)? = nil,
+        trash: VideoTrash? = nil,
         onRequestClose: (() -> Void)? = nil,
         dismissGestureHooks: DismissGestureHooks? = nil,
         destination: @escaping (ProcessingResult, ProcessingDestinationActions) -> Destination
@@ -192,6 +206,7 @@ struct ProcessingView<Destination: View>: View {
         self.next = next
         self.browsingNeighbor = browsingNeighbor
         self.cancelBrowsing = cancelBrowsing
+        self.trash = trash
         self.onRequestClose = onRequestClose
         self.dismissGestureHooks = dismissGestureHooks
         self.destination = destination
@@ -216,10 +231,10 @@ struct ProcessingView<Destination: View>: View {
             // window-width to either side and move with the same drag, so the one being swiped
             // toward enters as this one leaves, the way the root pager's pages slide.
             ZStack {
-                if previous != nil {
+                if previous != nil || trashDirection == .previous {
                     neighborPage(.previous)
                 }
-                if next != nil {
+                if next != nil || trashDirection == .next {
                     neighborPage(.next)
                 }
                 page
@@ -239,6 +254,7 @@ struct ProcessingView<Destination: View>: View {
                         // A glyph here, as the column is too narrow for the label at larger text.
                         ScrimIconButton(systemImage: "scissors", accessibilityLabel: "Clip it", action: clipIt)
                             .accessibilityIdentifier("processing-clip-it")
+                        if trash != nil { trashButton }
                     }
                 }
             } else {
@@ -269,6 +285,12 @@ struct ProcessingView<Destination: View>: View {
         // leading edge has to browse to the previous video like any other.
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
+        .confirmationDialog("Delete Draft?", isPresented: $isConfirmingTrash, titleVisibility: .visible) {
+            Button("Delete Draft", role: .destructive, action: deleteVideo)
+        } message: {
+            Text("The video hasn't been saved to Photos.")
+        }
+        .errorAlert("Couldn't delete the video", message: $trashFailure)
         .navigationDestination(isPresented: $viewModel.isShowingClips) {
             if let result = viewModel.result {
                 destination(result, ProcessingDestinationActions(popToRoot: popToRoot, analyze: analyzeFromClips))
@@ -323,9 +345,14 @@ struct ProcessingView<Destination: View>: View {
         }
         .onChange(of: browsingNeighbor == nil) { settled in
             // A browse that lands replaces this screen outright, so the only way back here
-            // with the page still parked off screen is a cancelled or failed one.
+            // with the page still parked off screen is a cancelled or failed one. After the
+            // trash, the page it would spring back to is a video that is gone.
             guard settled, committedDirection != nil else { return }
-            springBack()
+            if trashDirection != nil {
+                leaveDeletedVideo()
+            } else {
+                springBack()
+            }
         }
         .onChange(of: isScrubbingVideo) { scrubbing in
             // The track's gesture can report after this screen's swipe has already moved the
@@ -400,17 +427,23 @@ struct ProcessingView<Destination: View>: View {
     private var backOrCancelButton: some View {
         if isAnalyzing {
             ScrimIconButton(systemImage: "xmark", accessibilityLabel: "Cancel") {
-                guard !isSwipeInFlight else { return }
+                guard !controlsWait else { return }
                 handleBackAction()
             }
             .accessibilityIdentifier("processing-cancel")
         } else {
             ScrimIconButton(systemImage: "chevron.backward", accessibilityLabel: "Back to Home") {
-                guard !isSwipeInFlight else { return }
+                guard !controlsWait else { return }
                 handleBackAction()
             }
             .accessibilityIdentifier("processing-back")
         }
+    }
+
+    /// Whether the corner controls stand down: while a swipe has the page, and while the trash's
+    /// delete is coming to something, which can take the screen away from under them.
+    private var controlsWait: Bool {
+        isSwipeInFlight || isTrashing
     }
 
     /// Whether a swipe has the page: a drag recognized and not yet ended, a browse that a swipe
@@ -434,25 +467,80 @@ struct ProcessingView<Destination: View>: View {
         close()
     }
 
-    /// "Clip it", across the header row from the back chevron where a bar's trailing item would
-    /// sit. Idle only: a run in flight leaves Cancel as the one control, and the error state has
-    /// its own buttons. A sibling of the draggable strip in `body`, like `topLeadingControl`.
+    /// The trash, then "Clip it", across the header row from the back chevron where a bar's
+    /// trailing items would sit. Idle only: a run in flight leaves Cancel as the one control, and
+    /// the error state has its own buttons. A sibling of the draggable strip in `body`, like
+    /// `topLeadingControl`.
     @ViewBuilder
     private var topTrailingControl: some View {
         if case .idle = viewModel.state {
-            ScrimTextButton("Clip it", action: clipIt)
-                .accessibilityIdentifier("processing-clip-it")
-                .screenHeaderItemPlacement()
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            HStack(spacing: 12) {
+                if trash != nil { trashButton }
+                ScrimTextButton("Clip it", action: clipIt)
+                    .accessibilityIdentifier("processing-clip-it")
+            }
+            .screenHeaderItemPlacement()
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+
+    private var trashButton: some View {
+        ScrimIconButton(
+            systemImage: "trash", accessibilityLabel: "Delete Video", isBusy: isTrashing, action: trashTapped)
+            .accessibilityIdentifier("processing-delete")
     }
 
     /// Pauses first: the clip list pushes over this screen, and nothing would call `pause()`
     /// on the player once it is covered, so its audio would play on under the list.
     private func clipIt() {
-        guard !isSwipeInFlight else { return }
+        guard !controlsWait else { return }
         player?.pause()
         viewModel.skipAnalysis(video: video)
+    }
+
+    // MARK: - Trash
+
+    /// Deletes the video, asking first only where nothing else will (`VideoTrash.asksFirst`).
+    private func trashTapped() {
+        guard !controlsWait, let trash else { return }
+        if trash.asksFirst {
+            isConfirmingTrash = true
+        } else {
+            deleteVideo()
+        }
+    }
+
+    /// Deletes the video, then slides the video beside it into its place as a swipe would, or
+    /// leaves when there is none. A delete the user declined, or one that failed, leaves the
+    /// screen as it was, the failure said in an alert.
+    private func deleteVideo() {
+        guard let trash, !isTrashing else { return }
+        isTrashing = true
+        Task { @MainActor in
+            let outcome = await trash.delete()
+            isTrashing = false
+            switch outcome {
+            case .kept:
+                break
+            case .failed(let message):
+                trashFailure = message
+            case .slide(let direction, let browse):
+                trashDirection = direction
+                commit(direction) {
+                    if !browse() { leaveDeletedVideo() }
+                    return true
+                }
+            case .close:
+                leaveDeletedVideo()
+            }
+        }
+    }
+
+    /// Leaves a video the trash deleted: there is nothing to spring back to.
+    private func leaveDeletedVideo() {
+        isLeaving = true
+        player?.pause()
+        close()
     }
 
     /// The clip list's "Analyze clips": pops back to this screen, which shows the run's
@@ -509,7 +597,7 @@ struct ProcessingView<Destination: View>: View {
     /// button through `.processing` for that), and not from the moment one swipe commits until
     /// its browse lands or falls through.
     private var canBrowse: Bool {
-        !isAnalyzing && browsingNeighbor == nil && committedDirection == nil
+        !isAnalyzing && browsingNeighbor == nil && committedDirection == nil && !isTrashing
     }
 
     // MARK: - Swipe to browse / swipe to dismiss
@@ -632,6 +720,13 @@ struct ProcessingView<Destination: View>: View {
     /// player first — nothing would call `pause()` on it once this screen's identity changes
     /// underneath it, the same reason "Clip it" pauses first.
     private func commit(_ direction: BrowseSwipe.Direction) {
+        let neighbor = direction == .previous ? previous : next
+        commit(direction) { neighbor?.browse() == true }
+    }
+
+    /// The slide a committed swipe plays, landing with `browse`: the swipe's own neighbor, or the
+    /// one the trash names once the library no longer has the deleted video to measure from.
+    private func commit(_ direction: BrowseSwipe.Direction, landing browse: @escaping @MainActor () -> Bool) {
         committedDirection = direction
         player?.pause()
         settle.play(.easeOut(duration: Self.slideDuration)) {
@@ -640,8 +735,7 @@ struct ProcessingView<Destination: View>: View {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.slideDuration))
             guard committedDirection == direction else { return }
-            let neighbor = direction == .previous ? previous : next
-            if neighbor?.browse() != true {
+            if !browse() {
                 springBack()
             }
         }
@@ -649,6 +743,7 @@ struct ProcessingView<Destination: View>: View {
 
     private func springBack() {
         committedDirection = nil
+        trashDirection = nil
         settle.play(.easeOut(duration: 0.2)) { dragTranslation = 0 }
     }
 

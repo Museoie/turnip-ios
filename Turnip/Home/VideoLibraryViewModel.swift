@@ -110,6 +110,9 @@ final class VideoLibraryViewModel: ObservableObject {
 
     private let library: PHPhotoLibrary
     private let resolver: PhotoVideoResolver
+    /// Deletes the videos with these `PHAsset.localIdentifier`s from Photos, which asks first.
+    /// Injected so tests needn't reach Photos.
+    private let deleteVideos: @Sendable (_ assetIdentifiers: [String]) async throws -> Void
     private var fetchResult: PHFetchResult<PHAsset>?
     private var changeForwarder: PhotoLibraryChangeForwarder?
     private var resolveTask: Task<Void, Never>?
@@ -123,10 +126,14 @@ final class VideoLibraryViewModel: ObservableObject {
     init(
         library: PHPhotoLibrary = .shared(),
         resolver: PhotoVideoResolver = PhotoVideoResolver(),
-        authorization: PhotoLibraryAuthorization? = nil
+        authorization: PhotoLibraryAuthorization? = nil,
+        deleteVideos: @escaping @Sendable (_ assetIdentifiers: [String]) async throws -> Void = {
+            try await PhotoAssetDeleter().delete(assetIdentifiers: $0)
+        }
     ) {
         self.library = library
         self.resolver = resolver
+        self.deleteVideos = deleteVideos
         self.authorization =
             authorization ?? PhotoLibraryAuthorization(PHPhotoLibrary.authorizationStatus(for: .readWrite))
     }
@@ -430,6 +437,30 @@ final class VideoLibraryViewModel: ObservableObject {
 
     func cancelSelection() {
         resolveTask?.cancel()
+    }
+
+    /// Processing's trash (`VideoTrash`): deletes `video` from Photos, which asks first, and names
+    /// the video that takes its place, the next in the grid or the previous at its end. Both are
+    /// read before the delete: the library change that follows it takes the deleted video out of
+    /// the grid they are measured in. A decline keeps the video, and the screen on it.
+    func trash(_ video: SelectedVideo) async -> VideoTrashOutcome {
+        let identifier = video.assetIdentifier
+        let following = neighbor(of: identifier, offset: 1)
+        let preceding = following == nil ? neighbor(of: identifier, offset: -1) : nil
+        do {
+            try await deleteVideos([identifier])
+        } catch let error as PHPhotosError where error.code == .userCancelled {
+            return .kept
+        } catch {
+            return .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+        if let following {
+            return .slide(.next) { [weak self] in self?.browse(to: following) ?? false }
+        }
+        if let preceding {
+            return .slide(.previous) { [weak self] in self?.browse(to: preceding) ?? false }
+        }
+        return .close
     }
 
     /// Returns `false` without doing anything while another resolution is in flight.
