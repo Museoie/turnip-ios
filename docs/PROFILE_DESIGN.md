@@ -13,7 +13,7 @@ another, which groups them on the device at once and suggests the pair
 to the farm while the user contributes (§4.5, §7). Revised 2026-12-01:
 the gallery groups by date as well as by trick, each a toggle in a menu
 beside its heading, which holds the Me / Someone else filter too (§5.1,
-§7).*
+§7). Revised 2026-12-07: both groupings are on by default (§5.1, §7).*
 
 **Scope.** A companion to `docs/DESIGN.md`. This doc specifies the
 Profile tab and what it stands on: the on-device clip library, naming
@@ -507,8 +507,8 @@ theirs are one.
     on the carousel scrolls it, the innermost scroll view taking the
     drag as it does in any nested pair, so the pager pages to Home from
     anywhere else on the page.
-  - **Gallery** (§7) — one row per trick, under each day's date when
-    grouped by date.
+  - **Gallery** (§7) — one row per trick under each day's date, as it
+    is grouped by default.
   - **Highlights** (§8).
 - Empty state (no saved clips yet): what the tab will show once clips
   are saved and named, and that it stays on this iPhone.
@@ -636,16 +636,16 @@ as tiles (`AchievementsView`):
   tricks.
 - A menu beside the "Gallery" heading holds the filter (below) and two
   toggles that choose the grouping; the grouping is kept from one launch
-  to the next *(judgment call)*. "Group by trick" is on by default and
-  gives the rows above. "Group by date", off by
-  default, heads the rows with each day the clips were recorded, newest
-  first, a local calendar day as a session is (§6.1); under a day, one
-  row per trick of that day's clips. With trick grouping off a row holds
-  every trick: one row per day, named by its date, or with neither toggle
-  on a single "All tricks" row. A combo is one clip in such a row. Each
-  row opens its own clips' grid, titled by its trick and day ("Gainer ·
-  1 Dec 2026"), and the grid's actions below work the same on all of
-  them, but for "Same Trick As…", which only a trick's row offers.
+  to the next *(judgment call)*. Both are on by default. "Group by
+  trick" gives the rows above. "Group by date" heads the rows with each
+  day the clips were recorded, newest first, a local calendar day as a
+  session is (§6.1); under a day, one row per trick of that day's clips.
+  With trick grouping off a row holds every trick: one row per day,
+  named by its date, or with neither toggle on a single "All tricks"
+  row. A combo is one clip in such a row. Each row opens its own clips'
+  grid, titled by its trick and day ("Gainer · 1 Dec 2026"), and the
+  grid's actions below work the same on all of them, but for "Same
+  Trick As…", which only a trick's row offers.
 - Tiles loop their clip inline like Name Clips' card, accessibility
   permitting (ACCESSIBILITY.md). A tile opens the Clip view (§5.2) with
   the tile-to-screen expansion transition the app already uses

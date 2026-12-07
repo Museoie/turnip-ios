@@ -26,7 +26,7 @@ struct ProfileView: View {
     @Binding var path: [ProfileRoute]
 
     @State private var filter: TrickGallery.Filter = .mine
-    @AppStorage("profile.gallery.groupsByDate") private var groupsByDate = false
+    @AppStorage("profile.gallery.groupsByDate") private var groupsByDate = true
     @AppStorage("profile.gallery.groupsByTrick") private var groupsByTrick = true
     @Environment(\.scenePhase) private var scenePhase
 
