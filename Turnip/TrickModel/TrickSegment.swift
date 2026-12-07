@@ -82,3 +82,34 @@ struct TrickModelDescriptor: Hashable, Sendable {
         return segments
     }
 }
+
+/// Kept with a draft's analysis (`DraftStore`), the combo separator as a one-character string.
+extension TrickModelDescriptor: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case classes, windowFrames, windowStride, backgroundClass, comboSeparator
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            classes: try container.decode([String].self, forKey: .classes),
+            windowFrames: try container.decode(Int.self, forKey: .windowFrames),
+            windowStride: try container.decode(Int.self, forKey: .windowStride))
+        backgroundClass = try container.decode(String.self, forKey: .backgroundClass)
+        let separator = try container.decode(String.self, forKey: .comboSeparator)
+        guard separator.count == 1, let character = separator.first else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .comboSeparator, in: container, debugDescription: "Expected one character")
+        }
+        comboSeparator = character
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(classes, forKey: .classes)
+        try container.encode(windowFrames, forKey: .windowFrames)
+        try container.encode(windowStride, forKey: .windowStride)
+        try container.encode(backgroundClass, forKey: .backgroundClass)
+        try container.encode(String(comboSeparator), forKey: .comboSeparator)
+    }
+}

@@ -107,11 +107,20 @@ struct HomeView: View {
         { pixelSize in await viewModel.thumbnails.poster(for: asset, pixelSize: pixelSize) }
     }
 
+    /// A draft's poster: its take's first frame, the frame Processing opens on.
+    private func takePosterLoader(for asset: AVAsset) -> PosterLoader {
+        { pixelSize in await TakePoster.image(of: asset, maxPixelSize: pixelSize).map(UIImage.init(cgImage:)) }
+    }
+
     /// Where a video lands once it has clips to name: Clip List, over the detection's clips, from
     /// which a tile opens Name Clips. `analysisSkipped` is Processing's "Clip it" path: the
     /// detection is empty because nothing looked, not because nothing was found, so the list
     /// doesn't say "No tricks found". The camera path never skips; it always has a real
     /// detection, and no Processing screen under it to `analyze` on.
+    ///
+    /// A draft's list starts from the clips it was left with when it has them: those a reopened
+    /// draft carries (`SelectedVideo.draftClips`), or, past a "Clip it", whatever an earlier visit
+    /// kept. It keeps a fresh analysis in the draft, for a reopen to cut its clips from again.
     private func labeling(
         for video: SelectedVideo,
         detection: DetectedClips,
@@ -120,8 +129,10 @@ struct HomeView: View {
         popToRoot: @escaping () -> Void,
         analyze: (() -> Void)? = nil
     ) -> ClipListView {
-        ClipListView(
-            items: detection.clips.map {
+        let draft = video.draftID.flatMap(viewModel.drafts.draft)
+        let keptClips = video.draftClips ?? (analysisSkipped ? draft?.clips : nil)
+        return ClipListView(
+            items: keptClips ?? detection.clips.map {
                 ClipListItem(
                     window: $0.window, cropRect: $0.cropRect, personID: $0.personID,
                     names: $0.proposal?.prefilledNames ?? [], isAutoDetected: true, proposal: $0.proposal,
@@ -133,7 +144,12 @@ struct HomeView: View {
             asset: asset,
             assetIdentifier: video.assetIdentifier,
             duration: video.duration,
-            showsNoTricksFound: detection.clips.isEmpty && !analysisSkipped,
+            draft: draft.map {
+                ClipListDraft(
+                    store: viewModel.drafts, draft: $0,
+                    analysis: video.draftClips == nil && !analysisSkipped ? DraftAnalysis(detection) : nil)
+            },
+            showsNoTricksFound: video.draftClips == nil && detection.clips.isEmpty && !analysisSkipped,
             popToRoot: popToRoot,
             analyze: analyze
         )
@@ -203,43 +219,7 @@ struct HomeView: View {
                             // surface, until the flying card has landed.
                             .background(Color(.systemBackground).ignoresSafeArea().expansionVideoSurface())
                     } else {
-                        ProcessingView(
-                            video: video,
-                            runner: ProcessingPipeline(
-                                sampleRate: settings.analysisGranularity, poseArchive: .shared),
-                            autostart: false,
-                            // The clip list it pushes pops sideways back to Home; this
-                            // screen's own chevron still flies back into the tile.
-                            popToRoot: handlers.onRequestSlideClose,
-                        initialPoster: viewModel.thumbnails.cachedPoster(for: video.assetIdentifier),
-                        poster: viewModel.asset(withIdentifier: video.assetIdentifier).map(posterLoader),
-                        previous: browseNeighbor(of: video, offset: -1),
-                        next: browseNeighbor(of: video, offset: 1),
-                        // Renders this screen's browse-in-flight overlay from the same
-                        // `Resolution` state `ResolutionBanner` already shows on the grid.
-                        // Almost always the swipe this screen just triggered; showing it
-                        // for the rare unrelated case too (a camera recording resolving in
-                        // the background) is harmless — it just dims an already-paused video.
-                        browsingNeighbor: viewModel.resolution,
-                        cancelBrowsing: viewModel.cancelSelection,
-                        trash: VideoTrash(asksFirst: false) { await viewModel.trash(video) },
-                        onRequestClose: handlers.onRequestClose,
-                        dismissGestureHooks: .init(
-                            onChanged: handlers.dismissTranslationChanged,
-                            onEnded: handlers.dismissEnded,
-                            onCancelled: handlers.dismissCancelled),
-                            destination: { result, actions in
-                                labeling(
-                                    for: video, detection: result.detection, asset: result.asset,
-                                    analysisSkipped: result.analysisSkipped,
-                                    popToRoot: actions.popToRoot, analyze: actions.analyze)
-                            }
-                        )
-                        // Ties the screen's identity to the video it's showing: without this,
-                        // browsing to a neighbor replaces `path`'s top element but SwiftUI can
-                        // reuse the existing `ProcessingView`, leaving its `@StateObject` and
-                        // player pointed at the video that just left.
-                        .id(video.assetIdentifier)
+                        processing(for: video, handlers: handlers)
                     }
                 } else {
                     ResolvingDestination(
@@ -261,6 +241,54 @@ struct HomeView: View {
             // own (cut in with its video surface) takes over.
             .expansionTransparentNavigationContainer()
         }
+    }
+
+    /// Processing, for a video with no clips yet: a tapped tile's, or a draft never analyzed.
+    private func processing(for video: SelectedVideo, handlers: HomeExpansionCloseHandlers) -> some View {
+        ProcessingView(
+            video: video,
+            runner: ProcessingPipeline(
+                sampleRate: settings.analysisGranularity,
+                poseArchive: video.draftID.map(viewModel.drafts.poseArchive) ?? .shared),
+            autostart: false,
+            // The clip list it pushes pops sideways back to Home; this
+            // screen's own chevron still flies back into the tile.
+            popToRoot: handlers.onRequestSlideClose,
+            // A draft's is its Drafts tile's own, the take's first frame too.
+            initialPoster: video.draftID == nil
+                ? viewModel.thumbnails.cachedPoster(for: video.assetIdentifier)
+                : tileThumbnails[video.assetIdentifier],
+            poster: video.draftID == nil
+                ? viewModel.asset(withIdentifier: video.assetIdentifier).map(posterLoader)
+                : takePosterLoader(for: video.asset),
+            previous: browseNeighbor(of: video, offset: -1),
+            next: browseNeighbor(of: video, offset: 1),
+            // Renders this screen's browse-in-flight overlay from the same
+            // `Resolution` state `ResolutionBanner` already shows on the grid.
+            // Almost always the swipe this screen just triggered; showing it
+            // for the rare unrelated case too (a camera recording resolving in
+            // the background) is harmless — it just dims an already-paused video.
+            browsingNeighbor: viewModel.resolution,
+            cancelBrowsing: viewModel.cancelSelection,
+            // A video in Photos is asked about by iOS itself; a draft by this screen.
+            trash: VideoTrash(asksFirst: video.draftID != nil) { await viewModel.trash(video) },
+            onRequestClose: handlers.onRequestClose,
+            dismissGestureHooks: .init(
+                onChanged: handlers.dismissTranslationChanged,
+                onEnded: handlers.dismissEnded,
+                onCancelled: handlers.dismissCancelled),
+            destination: { result, actions in
+                labeling(
+                    for: video, detection: result.detection, asset: result.asset,
+                    analysisSkipped: result.analysisSkipped,
+                    popToRoot: actions.popToRoot, analyze: actions.analyze)
+            }
+        )
+        // Ties the screen's identity to the video it's showing: without this,
+        // browsing to a neighbor replaces `path`'s top element but SwiftUI can
+        // reuse the existing `ProcessingView`, leaving its `@StateObject` and
+        // player pointed at the video that just left.
+        .id(video.assetIdentifier)
     }
 
     @ViewBuilder
@@ -296,6 +324,18 @@ struct HomeView: View {
                         tileThumbnails[asset.localIdentifier] = thumbnail
                     }
                     viewModel.select(asset)
+                },
+                onDraftTapped: { draft, thumbnail in
+                    guard presentationSlot == nil else { return }
+                    // Only a draft never analyzed lands on Processing, the one that needs a guess;
+                    // the poster is the take's own frame, upright, so it has the video's shape.
+                    presentSlot(HomePresentationSlot(
+                        tappedAssetIdentifier: draft.assetIdentifier,
+                        initialAspectRatio: draft.clips == nil ? thumbnail?.size : nil))
+                    if let thumbnail {
+                        tileThumbnails[draft.assetIdentifier] = thumbnail
+                    }
+                    viewModel.reopen(draft)
                 },
                 onThumbnailLoaded: { identifier, image in
                     tileThumbnails[identifier] = image
@@ -572,6 +612,8 @@ struct VideoGalleryView: View {
     /// tile hasn't finished its own first decode yet) so the presenter can fly open from
     /// exactly here without a second image request.
     let onTileTapped: (PHAsset, UIImage?) -> Void
+    /// Reopens a draft from the Drafts section above the grid, with its tile's poster.
+    let onDraftTapped: (Draft, UIImage?) -> Void
     let onThumbnailLoaded: (String, UIImage) -> Void
     /// Mirrors what's been reported through `onThumbnailLoaded`, kept locally too so a tap can
     /// read the tapped tile's own thumbnail synchronously rather than round-tripping through
@@ -620,6 +662,13 @@ struct VideoGalleryView: View {
                 // The header is scroll content, not chrome: it leads the grid and leaves the
                 // screen with the first row.
                 HomeHeader()
+                DraftsSection(
+                    drafts: viewModel.drafts,
+                    columns: columns,
+                    hiddenAssetIdentifier: hiddenAssetIdentifier,
+                    isDisabled: viewModel.resolution != nil && !isCovered,
+                    onTapped: onDraftTapped,
+                    onThumbnailLoaded: onThumbnailLoaded)
                 LazyVGrid(columns: columns, spacing: GalleryGrid.spacing) {
                     // Disabled while a tapped video resolves, like the video tiles: the cover
                     // that resolve opens would land over the camera.

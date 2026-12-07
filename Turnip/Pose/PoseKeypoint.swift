@@ -114,7 +114,7 @@ struct MultiPoseFrame: Hashable, Sendable {
 /// in to the last, with an empty pose wherever the model lost them in between. A missed sample
 /// stays an unknown sample to the motion signal, which divides by the time between consecutive
 /// frames, rather than becoming one longer step.
-struct PoseTrack: Hashable, Sendable, Identifiable {
+struct PoseTrack: Codable, Hashable, Sendable, Identifiable {
     let id: Int
     let frames: [PoseFrameResult]
 }
@@ -135,5 +135,46 @@ struct PoseFrameResult: Identifiable, Hashable, Sendable {
 
     var usableKeypointCount: Int {
         keypoints.filter { $0.confidence > PoseKeypoint.confidenceThreshold }.count
+    }
+}
+
+/// What a draft keeps of an analysis (`DraftStore`): each frame's index, time and keypoints, as
+/// `[y, x, confidence]` triples in `PoseKeypoint.names`' order, with the names written only for a
+/// frame whose keypoints aren't in that order. The `id`s are not kept: a decoded frame gets fresh
+/// ones, as every frame does.
+extension PoseFrameResult: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case frameIndex = "f"
+        case timestamp = "t"
+        case values = "k"
+        case names = "n"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let values = try container.decode([Float].self, forKey: .values)
+        let names = try container.decodeIfPresent([String].self, forKey: .names) ?? PoseKeypoint.names
+        guard values.count == names.count * 3 else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .values, in: container, debugDescription: "Expected three values per keypoint")
+        }
+        self.init(
+            frameIndex: try container.decode(Int.self, forKey: .frameIndex),
+            timestamp: try container.decode(TimeInterval.self, forKey: .timestamp),
+            keypoints: names.enumerated().map { index, name in
+                PoseKeypoint(
+                    name: name, y: values[index * 3], x: values[index * 3 + 1], confidence: values[index * 3 + 2])
+            })
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(frameIndex, forKey: .frameIndex)
+        try container.encode(timestamp, forKey: .timestamp)
+        try container.encode(keypoints.flatMap { [$0.y, $0.x, $0.confidence] }, forKey: .values)
+        let names = keypoints.map(\.name)
+        if names != PoseKeypoint.names {
+            try container.encode(names, forKey: .names)
+        }
     }
 }

@@ -37,7 +37,7 @@ import Foundation
 /// stands for the source video already in Photos rather than a derived clip: it
 /// carries the full-video window and full-frame crop, and is never paged through,
 /// opened in the editor, saved or removed.
-struct ClipListItem: Hashable, Identifiable, Sendable {
+struct ClipListItem: Codable, Hashable, Identifiable, Sendable {
     let id: UUID
     let window: TrickWindow
     let cropRect: NormalizedRect

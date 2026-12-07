@@ -54,6 +54,7 @@ struct ClipListView: View {
         asset: AVAsset,
         assetIdentifier: String,
         duration: TimeInterval,
+        draft: ClipListDraft? = nil,
         loader: ClipThumbnailLoader = ClipThumbnailLoader(),
         showsNoTricksFound: Bool = false,
         vocabulary: VocabularyStore = .shared,
@@ -64,7 +65,7 @@ struct ClipListView: View {
     ) {
         _viewModel = StateObject(wrappedValue: ClipListViewModel(
             items: items, poseFrames: poseFrames, people: people, windowEmbeddings: windowEmbeddings, asset: asset,
-            assetIdentifier: assetIdentifier, duration: duration, loader: loader))
+            assetIdentifier: assetIdentifier, duration: duration, draft: draft, loader: loader))
         self.vocabulary = vocabulary
         self.account = account
         self.outbox = outbox
@@ -161,6 +162,9 @@ struct ClipListView: View {
                             count: columns),
                         spacing: ClipListLayout.rowSpacing
                     ) {
+                        if viewModel.isDraft {
+                            OriginalTakeTile(viewModel: viewModel, side: side, isSelecting: isSelecting)
+                        }
                         ForEach(clips) { item in
                             tile(for: item, side: side)
                         }
@@ -377,6 +381,13 @@ struct ClipListView: View {
             if !viewModel.allClips.isEmpty {
                 // Every clip is filtered out: the empty state offers Clear Filters instead.
                 EmptyView()
+            } else if viewModel.keepsOriginal && viewModel.originalAssetID == nil {
+                // A draft with no clip whose take is kept: saving it is the way to finish. Discard
+                // brings "Analyze clips" back where there is one.
+                PrimaryActionBar(
+                    "Save Video", isEnabled: !viewModel.isSaving, secondary: .init("Clip manually", action: addClip),
+                    action: save)
+                    .accessibilityIdentifier("clip-list-save-video")
             } else if let analyze {
                 PrimaryActionBar("Analyze clips", secondary: .init("Clip manually", action: addClip), action: analyze)
                     .accessibilityIdentifier("start-analysis")
@@ -387,9 +398,16 @@ struct ClipListView: View {
         } else {
             PrimaryActionBar("Save Clips", isEnabled: !viewModel.isSaving, action: save)
                 // What the tap commits to, read after the label: how many clips it writes.
-                .accessibilityValue(ClipListAccessibility.saveClipsValue(clipCount: viewModel.unsavedClipCount))
+                .accessibilityValue(saveClipsValue)
                 .accessibilityIdentifier("clip-list-save")
         }
+    }
+
+    /// How many clips Save Clips writes, and the original too when a draft's is kept.
+    private var saveClipsValue: String {
+        let clipsValue = ClipListAccessibility.saveClipsValue(clipCount: viewModel.unsavedClipCount)
+        guard viewModel.keepsOriginal, viewModel.originalAssetID == nil else { return clipsValue }
+        return clipsValue + " " + ClipListAccessibility.andOriginalValue
     }
 
     /// The selection's one action, asking first: the marked clips go with no restore.
@@ -416,9 +434,15 @@ struct ClipListView: View {
     /// bar's "Analyze clips" and "Clip manually".
     private var emptyState: some View {
         VStack(spacing: 12) {
-            Image(systemName: "film.stack")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary)
+            if viewModel.isDraft {
+                // A draft's take is still there to keep, with no clip beside it, in the icon's place.
+                OriginalTakeTile(viewModel: viewModel, side: ClipListLayout.minimumTileSide, isSelecting: false)
+                    .padding(.bottom, 12)
+            } else {
+                Image(systemName: "film.stack")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.secondary)
+            }
             Text(showsNoTricksFound ? ClipListAccessibility.noTricksFound : String(localized: "No clips yet"))
                 .font(.headline)
                 .accessibilityIdentifier("no-tricks-notice")

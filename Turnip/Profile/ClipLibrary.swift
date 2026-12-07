@@ -94,6 +94,9 @@ struct LibrarySave: Sendable {
     /// The trick model's run over each stored pose, by pose ID, for the personal layer's cache;
     /// the library doesn't keep it, for the same reason as `Clip.embedding`.
     var runs: [String: WindowEmbeddings] = [:]
+    /// When the source was recorded, for a draft's take, whose original Photos may not have
+    /// (`Draft.recordedAt`); a video in Photos is dated by Photos.
+    var sourceRecordedAt: Date?
 }
 
 /// The on-device clip library (`docs/PROFILE_DESIGN.md` §2): every clip Clip List or Name Clips saved, its
@@ -578,11 +581,11 @@ func storeSourcePose(_ frames: [PoseFrameResult], duration: TimeInterval) async 
 }
 
 /// The production library writer for `ClipListViewModel`: reads the video's recording date from
-/// Photos.
+/// Photos, or from the save for a draft's take that went unkept.
 @MainActor
 func recordInClipLibrary(_ save: LibrarySave) -> [EarnedAchievement] {
     let recordedAt = PHAsset.fetchAssets(withLocalIdentifiers: [save.sourceAssetID], options: nil)
-        .firstObject?.creationDate
+        .firstObject?.creationDate ?? save.sourceRecordedAt
     let earned = ClipLibrary.shared.record(save, sourceRecordedAt: recordedAt)
     PersonalLayer.shared.record(save)
     return earned

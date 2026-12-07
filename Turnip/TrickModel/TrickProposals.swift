@@ -50,7 +50,7 @@ struct ModelProposal: Codable, Hashable, Sendable {
 /// kept in memory with the analysis for on-device personalization
 /// (`docs/PERSONALIZATION_DESIGN.md` §4.1), which reads them at save. Comparable only with
 /// embeddings of the same `modelVersion`.
-struct WindowEmbeddings: Hashable, Sendable {
+struct WindowEmbeddings: Codable, Hashable, Sendable {
     /// Whose pose they were computed over: a `PoseTrack.id` when the run followed everyone, `nil`
     /// when it followed one person.
     let personID: Int?

@@ -12,7 +12,7 @@ import Foundation
 /// (`NS_SWIFT_SENDABLE`), so the value can cross into the off-main pipeline.
 struct SelectedVideo: Hashable, Sendable {
     /// `PHAsset.localIdentifier` of the source, kept so later screens can re-fetch metadata or
-    /// write results back next to the original.
+    /// write results back next to the original; a draft's own identifier for a draft.
     let assetIdentifier: String
     /// Readable asset. For ordinary Photos videos this is what PhotoKit returned; for compositions
     /// (slow-motion, edited) it wraps a temp-file export — see `PhotoVideoResolver`.
@@ -27,4 +27,11 @@ struct SelectedVideo: Hashable, Sendable {
     /// Processing then analyzes only what they miss (`PoseBackfill`). Nil when `detectedClips`
     /// is set, and for a video no live pass ever saw.
     var partialPose: PartialPoseFrames?
+    /// The draft this is (`DraftStore`), for a camera take not in Photos; `nil` for a video in
+    /// Photos. `assetIdentifier` is then the draft's own (`Draft.assetIdentifier`), and `asset` reads
+    /// its take from the app's storage.
+    var draftID: UUID?
+    /// The clips a draft reopened from Home's Drafts row was left with, which Clip List starts from
+    /// in place of `detectedClips`' own; `nil` for anything else.
+    var draftClips: [ClipListItem]?
 }

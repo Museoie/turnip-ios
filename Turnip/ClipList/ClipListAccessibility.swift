@@ -49,6 +49,29 @@ enum ClipListAccessibility {
             : String(localized: "Saves \(clipCount) clips to Photos")
     }
 
+    /// What a draft's Save Clips does with the take itself while the Original tile is on Keep, read
+    /// after `saveClipsValue`: "and the original video".
+    static var andOriginalValue: String { String(localized: "and the original video") }
+
+    /// A failed save of a draft's take, which stops the save before any clip.
+    static func originalSaveFailure(reason: String) -> String {
+        String(localized: "Original video: \(reason)")
+    }
+
+    /// The Original tile's label, value and hint: what it is, what Save Clips does with the take,
+    /// and what a tap changes. Once Save Clips has saved anything of the draft, the choice holds and
+    /// the tile has no hint.
+    static var originalLabel: String { String(localized: "Original video") }
+
+    static func originalValue(keeps: Bool, isSaved: Bool) -> String {
+        if isSaved { return String(localized: "Saved to Photos") }
+        return keeps ? String(localized: "Keep, saved to Photos with the clips") : String(localized: "Discard")
+    }
+
+    static func originalHint(keeps: Bool) -> String {
+        keeps ? String(localized: "Discards the original video") : String(localized: "Keeps the original video")
+    }
+
     /// Spoken when Save Clips starts working, because the overlay that replaces the grid is a
     /// progress spinner with no accessible text of its own.
     static func saveStarting(clipCount: Int) -> String {

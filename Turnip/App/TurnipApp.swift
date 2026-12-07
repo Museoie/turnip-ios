@@ -89,6 +89,9 @@ struct TurnipApp: App {
                 Task { await FarmAccount.shared.verifyAppleCredential() }
                 Task { await ContributionRegion.turnOffContributingIfUnavailable(settings: .shared) }
                 ContributionOutbox.shared.resume()
+                // Drafts are kept a day (`DraftStore`), with nothing running in the background
+                // to delete them on time: one past its day goes as the app comes back.
+                DraftStore.shared.purgeExpired()
                 Task { await PersonalLayer.shared.start() }
                 // The farm's trick names, so the Profile groups by the newest, and the user's
                 // synonyms still waiting to go to it (`docs/PROFILE_DESIGN.md` §4.2, §4.5).
