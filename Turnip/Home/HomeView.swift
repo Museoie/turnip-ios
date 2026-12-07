@@ -378,20 +378,34 @@ private struct ResolvingDestination: View {
     }
 }
 
-/// The settings entry point's pre-iOS 26 fallback: `HomeNavigationBar` hides the real
-/// navigation bar outright on those OSes (no Liquid Glass to anchor a toolbar item to), so
-/// this instead floats in a manually-styled corner overlay row, which supplies the row's
-/// padding. On iOS 26 the settings button is a real `ToolbarItem` in `HomeNavigationBar`'s
-/// toolbar instead — living inside the bar's own hit-testing hierarchy rather than layered
-/// over it, and picking up the system's native Liquid Glass bar-button styling for free. On
-/// iPhone Duo this draws the gear in the vertical bar's column on every OS (`RootTabView`), as a
-/// Liquid Glass circle on iOS 26.
+/// The settings entry point's pre-iOS 26 fallback: `HomeNavigationBar` and `ProfileNavigationBar`
+/// hide the real navigation bar outright on those OSes (no Liquid Glass to anchor a toolbar item
+/// to), so this instead floats in a manually-styled corner overlay, which supplies the padding. On
+/// iOS 26 the settings button is `SettingsToolbarButton` inside the bar's toolbar instead — living
+/// inside the bar's own hit-testing hierarchy rather than layered over it, and picking up native
+/// Liquid Glass bar-button styling. On iPhone Duo this draws the gear in the vertical bar's column
+/// on every OS (`RootTabView`), for both root tabs, as a Liquid Glass circle on iOS 26.
 struct HomeSettingsButton: View {
     let action: () -> Void
 
     var body: some View {
         ScrimIconButton(systemImage: "gearshape", accessibilityLabel: "Settings", action: action)
             .accessibilityIdentifier("settings-button")
+    }
+}
+
+/// The settings gear inside an iOS 26 navigation bar's toolbar (`HomeNavigationBar`,
+/// `ProfileNavigationBar`): lives in the bar's own hit-testing hierarchy and picks up native Liquid
+/// Glass bar-button styling.
+struct SettingsToolbarButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "gearshape")
+        }
+        .accessibilityLabel("Settings")
+        .accessibilityIdentifier("settings-button")
     }
 }
 
@@ -811,8 +825,8 @@ struct PhotosAccessDeniedView: View {
 /// alike, so it doesn't jump when the grid replaces the loading state — and the glass
 /// fades in over the band only once content scrolls under it. Pre-26 the bar is hidden outright.
 ///
-/// The Profile's root uses it as it is; Home's adds its own controls (`HomeNavigationBar`).
-/// Internal so the DEBUG screenshot harness and previews match.
+/// The Profile's root adds the settings gear (`ProfileNavigationBar`); Home's adds filter and
+/// settings (`HomeNavigationBar`). Internal so the DEBUG screenshot harness and previews match.
 struct WordmarkNavigationBar: ViewModifier {
     /// Whether the scroll content has moved up past its rest position. With the header
     /// sitting inside the bar's band at rest, UIKit considers the content "under the
@@ -893,11 +907,7 @@ struct HomeNavigationBar: ViewModifier {
                     }
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: showSettings) {
-                            Image(systemName: "gearshape")
-                        }
-                        .accessibilityLabel("Settings")
-                        .accessibilityIdentifier("settings-button")
+                        SettingsToolbarButton(action: showSettings)
                     }
                 }
             }
