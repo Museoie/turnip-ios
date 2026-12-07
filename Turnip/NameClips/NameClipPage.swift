@@ -88,6 +88,9 @@ struct NameClipPage: View {
     /// True while a horizontal swipe is paging between clips: the page's own scroll stops, so
     /// the swipe slides it sideways and never up or down too.
     let isPaging: Bool
+    /// Asked on the card's tap: false while the touch is one the pager has read as a drag
+    /// (`ClipCard.isTapEnabled`).
+    let isCardTapEnabled: () -> Bool
     let commitDraft: () -> Void
     let openEditor: (CGRect, CGImage?, TimeInterval?) -> Void
     /// The card's VoiceOver actions for the swipe (`ClipCard.onPrevious`, `onNext`).
@@ -100,7 +103,8 @@ struct NameClipPage: View {
                 VStack(spacing: 16) {
                     ClipCard(
                         item: item, side: cardSide, placement: .page, viewModel: viewModel, isPlaying: isCardPlaying,
-                        isHidden: isCardHidden, onOpen: openEditor, onPrevious: goToPrevious, onNext: goToNext)
+                        isHidden: isCardHidden, onOpen: openEditor, onPrevious: goToPrevious, onNext: goToNext,
+                        isTapEnabled: isCardTapEnabled)
                     VStack(alignment: .leading, spacing: 12) {
                         ClipNamingFields(
                             names: item.names, isMe: item.isMe, suggested: viewModel.suggestions(for: item),
