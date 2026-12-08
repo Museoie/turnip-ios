@@ -44,6 +44,8 @@ struct NameClipsView: View {
     @State private var expandTarget: ExpandTarget?
     @State private var hiddenItemID: UUID?
     @State private var contribution: ContributionPlan?
+    /// Whether the contribution sheet opens on the offer to contribute (`ContributionSheet.invites`).
+    @State private var invitesToContribute = false
     @State private var isShowingContribution = false
     /// iPhone Duo's vertical bar, which the bar's items go down instead.
     @Environment(\.verticalBar) private var verticalBar
@@ -130,6 +132,7 @@ struct NameClipsView: View {
                 ContributionSheet(
                     plan: contribution,
                     account: account,
+                    invites: invitesToContribute,
                     thumbnail: { await viewModel.thumbnail(for: $0) },
                     confirm: { source in Task { await outbox.confirm(source) } })
             }
@@ -423,7 +426,7 @@ struct NameClipsView: View {
 
     // MARK: - Save
 
-    /// The save, then back to Home, by way of the contribution sheet when it asks first
+    /// The save, then back to Home, by way of the contribution sheet when it asks or offers first
     /// (`ClipListViewModel.saveClips`).
     private func save() {
         commitDraft()
@@ -436,6 +439,11 @@ struct NameClipsView: View {
                 popToRoot()
             case .asksToContribute(let plan):
                 contribution = plan
+                invitesToContribute = false
+                isShowingContribution = true
+            case .invitesToContribute(let plan):
+                contribution = plan
+                invitesToContribute = true
                 isShowingContribution = true
             }
         }

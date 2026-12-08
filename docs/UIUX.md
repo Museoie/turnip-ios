@@ -1,5 +1,11 @@
 # Turnip — UI/UX Flow (v1 MVP)
 
+*Rev 48 · 2026-12-08 · Contributing is offered once. With Settings' Contribute
+named clips off (§1a), the first save (§3, §3a) of a named clip of the user, on
+an analyzed video, opens the contribution sheet on "Help improve Turnip?"
+before its agreement. Agreeing turns the switch on; "Not Now" leaves it off,
+and no later save offers it (decision 15).*
+
 *Rev 47 · 2026-12-07 · Clip List (§3)'s "Delete 2 Clips" removes the marked
 clips at once, with no question in between, and a grid scrolled past where it
 now ends goes back to its end: a slide, or a cut where the slide would cross a
@@ -369,7 +375,7 @@ flowchart TD
     N -->|tap the clip| D[Clip Detail / Editor]
     D -->|back, commits edits| N
     L -->|back| A
-    L -->|Save Clips, then contribution sheet the first time Contribute named clips is on| A
+    L -->|Save Clips, then contribution sheet the first time Contribute named clips is on, or once to offer it while off| A
     N -->|Save Clips on the last clip, likewise| A
     P -->|Needs a name| NN[Needs a name]
     NN -->|Done / back| P
@@ -598,7 +604,8 @@ default empty state, so it never reads as "your library is empty."
   contribution confirmation sheet, and nothing is sent until the user confirms they are 16 or
   older and agrees there; after that each save sends in the
   background ([`CONTRIBUTION_DESIGN.md`](CONTRIBUTION_DESIGN.md) §3.3, §5.3). Read when the save
-  finishes; turning it off also cancels what is still waiting. While clips are waiting a row
+  finishes; turning it off also cancels what is still waiting. While it is off, the first save with
+  such a clip offers it once (§3a), and agreeing there turns it on. While clips are waiting a row
   under it counts them, and asks for a sign-in when that is what they need. Under
   those, the account: Sign in with Apple while signed out; "Signed in with Apple", Sign Out and
   Delete My Account once signed in. It deletes the account and all its contributions, and
@@ -976,7 +983,16 @@ Retired into Name Clips on 2026-10-27 (Rev 21) and back in front of it since
   has finished, before Home, until the account has agreed; "Not Now" sends
   nothing, and the next save asks again. Once it has agreed, the save goes
   straight to Home and the clips upload in the background, with nothing on
-  screen and nothing waiting on them.
+  screen and nothing waiting on them. With the switch off, the first save
+  whose clips could go this way — where contributing is offered (§1a), by an
+  account that hasn't agreed — offers it once: the same sheet opens on
+  "Help improve Turnip?", which says what contributing is for, what it would
+  send and that the choice stays in Settings, with "Continue" and "Not Now".
+  "Continue" shows the agreement, whose "Agree and Contribute" also turns the
+  switch on; "Not Now" at either step leaves it off. No later save offers it,
+  and none does once the user has changed the switch in Settings. A save with
+  no such clip — no name, only someone else, or "Clip it" with no pose
+  analysis — keeps the offer for one that has.
 - When the name field has focus, the bottom bar steps aside for the keyboard,
   and the page scrolls every naming control above it — the names given, the
   field, the suggestions and who's in it — and keeps them there as names are
@@ -1546,3 +1562,14 @@ Resolved 2026-09-04.
    Home's Drafts row reopens it where it was left. A draft is deleted a day
    after it was recorded. A draft whose take can't be written falls back to
    Photos as before.
+15. **Contributing offered once after a save → Changed.** Recorded
+   2026-12-08 (Rev 48): the Contribute named clips switch in Settings was the
+   only way in, so someone who never opened Settings never learned
+   contributing exists. The first save that could contribute, with the
+   switch off, opens the contribution sheet on "Help improve Turnip?", and
+   agreeing turns the switch on. The offer comes once per install and never
+   after the user has moved the switch, so declining is final until the user
+   turns the switch on in Settings. The offer says "improve", not "train", so
+   the small trick-detection model isn't read as a large language model
+   being trained on the user's clips. Given up: a save that never asks
+   anything of someone who hasn't opened Settings.

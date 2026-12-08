@@ -48,6 +48,8 @@ struct ClipListView: View {
     /// there at once.
     @State private var endJumps = 0
     @State private var contribution: ContributionPlan?
+    /// Whether the contribution sheet opens on the offer to contribute (`ContributionSheet.invites`).
+    @State private var invitesToContribute = false
     @State private var isShowingContribution = false
     @State private var isFiltering = false
     /// iPhone Duo's vertical bar, which the bar's items go down instead.
@@ -510,7 +512,7 @@ struct ClipListView: View {
 
     // MARK: - Save
 
-    /// The save, then back to Home, by way of the contribution sheet when it asks first
+    /// The save, then back to Home, by way of the contribution sheet when it asks or offers first
     /// (`ClipListViewModel.saveClips`).
     private func save() {
         Task {
@@ -521,6 +523,11 @@ struct ClipListView: View {
                 popToRoot()
             case .asksToContribute(let plan):
                 contribution = plan
+                invitesToContribute = false
+                isShowingContribution = true
+            case .invitesToContribute(let plan):
+                contribution = plan
+                invitesToContribute = true
                 isShowingContribution = true
             }
         }
@@ -532,6 +539,7 @@ struct ClipListView: View {
             ContributionSheet(
                 plan: contribution,
                 account: account,
+                invites: invitesToContribute,
                 thumbnail: { await viewModel.thumbnail(for: $0) },
                 confirm: { source in Task { await outbox.confirm(source) } })
         }

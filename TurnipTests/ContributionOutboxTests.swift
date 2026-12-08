@@ -217,6 +217,24 @@ final class ContributionOutboxTests: XCTestCase {
         XCTAssertTrue(outbox.jobs.isEmpty)
     }
 
+    /// The Confirm of the save that offers contributing, with Contribute named clips still off:
+    /// agreeing turns it on, and this save's clips go out with the agreement.
+    func testConfirmTurnsTheSwitchOn() async {
+        let farm = ScriptedFarm([Self.consentTaken] + Self.delivered())
+        let settings = settings(contributes: false)
+        let outbox = outbox(account(client: farm.client, consentedAs: nil), settings: settings)
+        await outbox.cancelAll()
+
+        await outbox.confirm(Self.source())
+        await settled(outbox)
+
+        XCTAssertTrue(settings.contributesClips)
+        XCTAssertEqual(farm.calls, [
+            "POST /api/consent", "POST /api/sources", "POST /api/clips", "GET /api/sources/\(Self.videoID)"
+        ])
+        XCTAssertTrue(outbox.jobs.isEmpty)
+    }
+
     /// The farm records the agreement once; later jobs go straight to their sources.
     func testTheFarmRecordsTheAgreementOnce() async {
         let farm = ScriptedFarm([Self.consentTaken] + Self.delivered() + Self.delivered(Self.otherVideoID))

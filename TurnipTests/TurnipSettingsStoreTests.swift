@@ -32,6 +32,7 @@ final class TurnipSettingsStoreTests: XCTestCase {
         XCTAssertFalse(store.current.contributesClips)
         XCTAssertTrue(store.learnsFromClips)
         XCTAssertTrue(store.current.learnsFromClips)
+        XCTAssertFalse(store.hasBeenOfferedContributing)
     }
 
     @MainActor
