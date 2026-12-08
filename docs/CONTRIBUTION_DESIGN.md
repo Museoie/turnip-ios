@@ -369,9 +369,8 @@ frames are part of the session pose.
   to its current version. An agreement to an older version is asked
   again on the next save.
 
-  The rest of the app's contribution copy says "improve", not "train",
-  so the small trick-detection model isn't read as a large language
-  model trained on the user's clips. This disclosure keeps "models
+  Like the offer above, the Settings footer says "improve", not
+  "train". This disclosure keeps "models
   already trained on them stay": it states what deletion can't undo,
   models that already exist, rather than inviting anything to be
   trained, and "trained" is the precise word for it. *(Judgment call:
