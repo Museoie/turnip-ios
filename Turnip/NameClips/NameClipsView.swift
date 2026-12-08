@@ -14,7 +14,8 @@ import SwiftUI
 ///
 /// The pager owns every horizontal drag that starts above the bottom bar (the bar sits outside
 /// it, so a swipe that starts there doesn't page), and holds the page's own vertical scroll
-/// still while it slides. The back chevron pops to the list; a save pops to Home (`popToRoot`).
+/// still while it slides. A drag the pager has read, even one that falls short, is never also
+/// the card's tap. The back chevron pops to the list; a save pops to Home (`popToRoot`).
 /// This view declares no `NavigationStack` of its own.
 struct NameClipsView: View {
     @ObservedObject private var viewModel: ClipListViewModel
@@ -28,6 +29,11 @@ struct NameClipsView: View {
     /// The axis a drag committed to on its first movement: a vertical one scrolls the page and
     /// never pages, a horizontal one pages and stops the page's scroll (`NameClipPage.isPaging`).
     @State private var dragAxis: Axis?
+    /// Whether the touch under way, or the one just lifted, is a drag the pager has read: the
+    /// card's tap asks, and lets it be (`ClipCard.isTapEnabled`). It outlives `dragAxis` by one
+    /// turn of the main queue, because the card's tap on the same lift runs after the drag's
+    /// `onEnded`.
+    @State private var isTouchDragged = false
     /// True from a drag's first movement until it ends or the system takes it (a call banner,
     /// Control Center). A taken drag never reaches `onEnded`, so its reset keys off this instead.
     @GestureState private var isDragging = false
@@ -177,6 +183,7 @@ struct NameClipsView: View {
             isCardPlaying: isCurrent && expandTarget == nil && !viewModel.isSaving && !isShowingContribution,
             isCardHidden: hiddenItemID == item.id,
             isPaging: dragAxis == .horizontal,
+            isCardTapEnabled: { !isTouchDragged },
             commitDraft: commitDraft,
             openEditor: { frame, thumbnail, loopTime in open(item, from: frame, thumbnail: thumbnail, at: loopTime) },
             goToPrevious: isCurrent && index > 0 ? { go(to: index - 1) } : nil,
@@ -189,13 +196,17 @@ struct NameClipsView: View {
             .onChanged { value in
                 if dragAxis == nil {
                     dragAxis = abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical
+                    isTouchDragged = true
                 }
                 guard dragAxis == .horizontal else { return }
                 dragOffset = BrowseSwipe.pageOffset(
                     translation: value.translation.width, hasPrevious: index > 0, hasNext: !isLast)
             }
             .onEnded { value in
-                defer { dragAxis = nil }
+                defer {
+                    dragAxis = nil
+                    releaseTouch()
+                }
                 guard dragAxis == .horizontal else { return }
                 let direction = BrowseSwipe.commit(
                     translation: value.translation.width,
@@ -213,8 +224,14 @@ struct NameClipsView: View {
     /// after an ordinary end, whose `onEnded` has already done both.
     private func settleTakenDrag() {
         guard dragAxis != nil else { return }
+        releaseTouch()
         dragAxis = nil
         settle.play(Self.slide) { dragOffset = 0 }
+    }
+
+    /// Hands the card its tap back once the lift that ended the drag has passed it by.
+    private func releaseTouch() {
+        DispatchQueue.main.async { isTouchDragged = false }
     }
 
     /// Where a swipe lands, and the bar's Previous / Next and the card's Previous clip / Next

@@ -47,6 +47,12 @@ struct ClipCard: View {
     /// card that isn't the current page.
     let onPrevious: (() -> Void)?
     let onNext: (() -> Void)?
+    /// Asked on a tap, before the loop pauses: false while a drag around the card has the touch,
+    /// such as a Name Clips page's swipe, and the tap then lets the lift be. `onTapGesture` still
+    /// recognizes a lift on the card after the finger has slid a swipe's distance across it.
+    /// Asked rather than handed over as a value, because a quick flick is read as a drag only on
+    /// the lift that ends it, after the card was last drawn.
+    let isTapEnabled: () -> Bool
 
     @StateObject private var playback: ClipCardPlayback
     @State private var thumbnail: CGImage?
@@ -57,7 +63,8 @@ struct ClipCard: View {
     init(
         item: ClipListItem, side: CGFloat, placement: Placement, viewModel: ClipListViewModel, isPlaying: Bool,
         isHidden: Bool = false, selection: Bool? = nil, onOpen: @escaping (CGRect, CGImage?, TimeInterval?) -> Void,
-        onPrevious: (() -> Void)? = nil, onNext: (() -> Void)? = nil
+        onPrevious: (() -> Void)? = nil, onNext: (() -> Void)? = nil,
+        isTapEnabled: @escaping () -> Bool = { true }
     ) {
         self.item = item
         self.side = side
@@ -69,6 +76,7 @@ struct ClipCard: View {
         self.onOpen = onOpen
         self.onPrevious = onPrevious
         self.onNext = onNext
+        self.isTapEnabled = isTapEnabled
         // The poster another card already decoded — the tile a page was opened from — is on screen
         // from the first frame, rather than a placeholder for the moment the `.task` takes to ask.
         _thumbnail = State(initialValue: viewModel.cachedThumbnail(for: item))
@@ -174,6 +182,7 @@ struct ClipCard: View {
     /// Pauses the loop first, then reads its position: the frame handed to the editor's flight has
     /// to be the one the card keeps showing until it is hidden. A selecting tile only marks.
     private func open(frame: CGRect) {
+        guard isTapEnabled() else { return }
         guard selection == nil else {
             onOpen(frame, thumbnail, nil)
             return
