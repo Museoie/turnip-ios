@@ -18,9 +18,9 @@ beside its heading, which holds the Me / Someone else filter too (§5.1,
 **Scope.** A companion to `docs/DESIGN.md`. This doc specifies the
 Profile tab and what it stands on: the on-device clip library, naming
 clips in the core clip flow, achievements per trick, the gallery
-grouped by trick, highlight videos, how the library survives a
-reinstall, and how the Profile hands named clips to contribution and
-shows what they did. The parts of the v1 flow it changes — the root
+grouped by date and by trick, highlight videos, how the library
+survives a reinstall, and how the Profile hands named clips to
+contribution and shows what they did. The parts of the v1 flow it changes — the root
 pager, and Clip List and the Name Clips screen it opens — are specified in
 `docs/UIUX.md`; contribution itself in
 `docs/CONTRIBUTION_DESIGN.md`.
