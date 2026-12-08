@@ -25,9 +25,9 @@ control:
 
 ### Settings (UIUX §1a, #163) — done
 
-- Reachable from Home's gear button (`accessibilityLabel` "Settings", identifier
-  `settings-button`), which VoiceOver reads the same as any other icon button — no separate
-  affordance needed since it isn't decorative.
+- Reachable from the gear button on both Home and Profile (`accessibilityLabel` "Settings",
+  identifier `settings-button`), which VoiceOver reads the same as any other icon button — no
+  separate affordance needed since it isn't decorative.
 - Every control carries a stable `accessibilityIdentifier`: `settings-analysis-mode` (the
   segmented picker), `settings-auto-add-album`, `settings-album-name` (only present while the
   toggle above is on), `settings-granularity`, `settings-contribute-clips` (only in a build
@@ -72,8 +72,8 @@ control:
   shadow that assumes dark footage.
 - The grid's first tile opens the camera (`gallery-camera-tile`, see Camera above). It isn't a
   video, so the count the grid announces leaves it out.
-- On iPhone Duo the tab bar's icons and Home's filter and settings controls move into the
-  vertical bar's column, keeping their labels, values, traits and identifiers. Every screen past
+- On iPhone Duo the tab bar's icons, Home's filter, and the settings control (on both root tabs)
+  move into the vertical bar's column, keeping their labels, values, traits and identifiers. Every screen past
   the root moves its top controls there the same way, keeping theirs too; a control that shows
   as a glyph there instead of its word keeps the word as its label ("Clip it", "Select",
   "Cancel").
@@ -344,7 +344,7 @@ Built:
   naming both choices ("Remove from Profile", "Remove and Delete Video from Photos").
 - While an iCloud-only clip downloads, its player says "Downloading from iCloud…" with the
   progress as its value ("42 percent"); a failed download says so in words, with "Try Again".
-- Identifiers: `tab-profile`, `profile`, `profile-privacy-note`, `profile-empty`,
+- Identifiers: `tab-profile`, `profile`, `settings-button`, `profile-privacy-note`, `profile-empty`,
   `needs-a-name`, `needs-a-name-screen`, `needs-a-name-primary`, `needs-a-name-back`,
   `needs-a-name-remove`, `achievement-<trick>-<kind>`, `achievements-carousel`,
   `achievements-show-more`, `achievements-screen`, `achievements-totals`,

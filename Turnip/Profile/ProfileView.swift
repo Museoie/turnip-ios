@@ -24,6 +24,8 @@ struct ProfileView: View {
     @ObservedObject var library: ClipLibrary
     @ObservedObject var vocabulary: VocabularyStore
     @Binding var path: [ProfileRoute]
+    /// Opens the Settings sheet (`RootTabView`), from the gear in the Profile's bar.
+    let openSettings: () -> Void
 
     @State private var filter: TrickGallery.Filter = .mine
     @AppStorage("profile.gallery.groupsByDate") private var groupsByDate = false
@@ -43,7 +45,7 @@ struct ProfileView: View {
                 .navigationTitle("Profile")
                 // Inline: inside the root pager a large title loses the bar's leading margin.
                 .navigationBarTitleDisplayMode(.inline)
-                .modifier(WordmarkNavigationBar())
+                .modifier(ProfileNavigationBar(showSettings: openSettings))
                 .navigationDestination(for: ProfileRoute.self, destination: destination(for:))
         }
         // A newer vocabulary can merge two names' counts without the library changing.
@@ -409,6 +411,36 @@ struct AchievementCard: View {
         case .reps:
             guard let next = progress.nextRepMilestone else { return 1 }
             return min(Double(progress.reps) / Double(next), 1)
+        }
+    }
+}
+
+/// The Profile root's nav bar: the shared transparent wordmark bar (`WordmarkNavigationBar`) plus
+/// the settings gear at its trailing end, placed with the same OS and iPhone Duo split
+/// `HomeNavigationBar` uses — a real `ToolbarItem` on iOS 26 (inside the bar's own hit-testing
+/// hierarchy), a corner overlay pre-26, and omitted on iPhone Duo where `RootTabView` puts the
+/// gear in the vertical bar instead.
+struct ProfileNavigationBar: ViewModifier {
+    let showSettings: () -> Void
+    @Environment(\.rootControlsInVerticalBar) private var controlsInVerticalBar
+
+    func body(content: Content) -> some View {
+        let bar = content.modifier(WordmarkNavigationBar())
+        if #available(iOS 26.0, *) {
+            bar.toolbar {
+                if !controlsInVerticalBar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SettingsToolbarButton(action: showSettings)
+                    }
+                }
+            }
+        } else {
+            bar.overlay(alignment: .topTrailing) {
+                if !controlsInVerticalBar {
+                    HomeSettingsButton(action: showSettings)
+                        .screenHeaderItemPlacement(hangsFromStatusBar: false)
+                }
+            }
         }
     }
 }
