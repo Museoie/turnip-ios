@@ -426,7 +426,7 @@ struct ClipListView: View {
             if !viewModel.allClips.isEmpty {
                 // Every clip is filtered out: the empty state offers Clear Filters instead.
                 EmptyView()
-            } else if viewModel.keepsOriginal && viewModel.originalAssetID == nil {
+            } else if viewModel.savesOriginal {
                 // A draft with no clip whose take is kept: saving it is the way to finish. Discard
                 // brings "Analyze clips" back where there is one.
                 PrimaryActionBar(
@@ -443,16 +443,10 @@ struct ClipListView: View {
         } else {
             PrimaryActionBar("Save Clips", isEnabled: !viewModel.isSaving, action: save)
                 // What the tap commits to, read after the label: how many clips it writes.
-                .accessibilityValue(saveClipsValue)
+                .accessibilityValue(ClipListAccessibility.saveClipsValue(
+                    clipCount: viewModel.unsavedClipCount, savesOriginal: viewModel.savesOriginal))
                 .accessibilityIdentifier("clip-list-save")
         }
-    }
-
-    /// How many clips Save Clips writes, and the original too when a draft's is kept.
-    private var saveClipsValue: String {
-        let clipsValue = ClipListAccessibility.saveClipsValue(clipCount: viewModel.unsavedClipCount)
-        guard viewModel.keepsOriginal, viewModel.originalAssetID == nil else { return clipsValue }
-        return clipsValue + " " + ClipListAccessibility.andOriginalValue
     }
 
     /// The selection's one action: the marked clips go at once, with no restore.

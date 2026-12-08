@@ -49,6 +49,13 @@ enum ClipListAccessibility {
             : String(localized: "Saves \(clipCount) clips to Photos")
     }
 
+    /// Save Clips' value, Clip List's and Name Clips' alike: the clips it writes, then
+    /// `andOriginalValue` when it saves a draft's take too.
+    static func saveClipsValue(clipCount: Int, savesOriginal: Bool) -> String {
+        let clipsValue = saveClipsValue(clipCount: clipCount)
+        return savesOriginal ? clipsValue + " " + andOriginalValue : clipsValue
+    }
+
     /// What a draft's Save Clips does with the take itself while the Original tile is on Keep, read
     /// after `saveClipsValue`: "and the original video".
     static var andOriginalValue: String { String(localized: "and the original video") }

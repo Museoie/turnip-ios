@@ -229,12 +229,15 @@ struct ProcessingView<Destination: View>: View {
         ZStack(alignment: .topLeading) {
             // A three-page strip with this video's page in the middle: the neighbors wait one
             // window-width to either side and move with the same drag, so the one being swiped
-            // toward enters as this one leaves, the way the root pager's pages slide.
+            // toward enters as this one leaves, the way the root pager's pages slide. While the
+            // trash deletes, both stay: the library drops the deleted video, and with it this
+            // page's neighbors, before the delete returns the side to slide to, and a page
+            // mounted only then would appear already in place rather than slide in.
             ZStack {
-                if previous != nil || trashDirection == .previous {
+                if previous != nil || isTrashing || trashDirection == .previous {
                     neighborPage(.previous)
                 }
-                if next != nil || trashDirection == .next {
+                if next != nil || isTrashing || trashDirection == .next {
                     neighborPage(.next)
                 }
                 page

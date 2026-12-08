@@ -96,7 +96,8 @@ final class VideoLibraryDraftTests: XCTestCase {
         XCTAssertFalse(folderExists(draft))
     }
 
-    /// A draft that reached the clip list analyzed reopens there, with its clips.
+    /// A draft that reached the clip list analyzed reopens there, with its clips, even when the
+    /// reopen comes before the analysis has finished writing.
     func testAnAnalyzedDraftReopensOnItsClips() async throws {
         let store = DraftStore(directory: directory)
         let draft = try await makeDraft(in: store)
@@ -104,10 +105,6 @@ final class VideoLibraryDraftTests: XCTestCase {
         store.update(draft.id) { $0.clips = clips }
         let frame = PoseFrameResult(frameIndex: 3, timestamp: 0.1, keypoints: [])
         store.saveAnalysis(DraftAnalysis(poseFrames: [frame]), for: draft.id)
-        for _ in 0..<200 {
-            if await store.analysis(for: draft.id) != nil { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
         let model = VideoLibraryViewModel(drafts: store, deleteVideos: { _ in })
 
         model.reopen(draft)

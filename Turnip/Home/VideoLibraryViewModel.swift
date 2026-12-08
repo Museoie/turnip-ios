@@ -338,7 +338,9 @@ final class VideoLibraryViewModel: ObservableObject {
         thumbnails.replaceAssets(videos, invalidating: update.invalidatedIdentifiers)
     }
 
-    private func replaceVideos(with assets: [PHAsset]) {
+    /// The grid's videos, the thumbnail cache dropped with them. Internal so tests can load a grid
+    /// without a photo library.
+    func replaceVideos(with assets: [PHAsset]) {
         videos = assets
         thumbnails.reset()
     }

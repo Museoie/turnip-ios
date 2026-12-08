@@ -785,7 +785,7 @@ final class ClipListViewModel: ObservableObject {
     /// `false` when it failed, with `saveFailureMessage` set: nothing else is saved, so a retry
     /// starts from the take again.
     private func saveOriginalIfKept() async -> Bool {
-        guard let draft, keepsOriginal, originalAssetID == nil,
+        guard let draft, savesOriginal,
               let url = draft.store.videoURL(for: draft.draft.id)
         else { return true }
         do {
@@ -1050,6 +1050,10 @@ extension ClipListViewModel {
     var canChangeKeepsOriginal: Bool {
         isDraft && originalAssetID == nil && lockedSourceAssetID == nil
     }
+
+    /// Whether Save Clips saves a draft's take too: the Original tile is on Keep and the take isn't
+    /// in Photos yet.
+    var savesOriginal: Bool { keepsOriginal && originalAssetID == nil }
 
     /// The Original tile's tap.
     func toggleKeepsOriginal() {

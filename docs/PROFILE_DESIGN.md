@@ -124,7 +124,8 @@ Rules (the farm and ML docs rely on 2, 3 and 6):
     once Photos has one (§3.2). A camera take whose original was left
     out of Photos at save (Discard, `UIUX.md` §3) has none: its
     `source_asset_id` is the draft's own `turnip-draft:<uuid>`, which
-    no Photos asset has, and it has no cloud identifier;
+    no Photos asset has, and it has no cloud identifier; relinking
+    (§3.2) passes it over rather than match it to a video;
   - `recorded_at` (`PHAsset.creationDate`, or when the draft's take was
     recorded for one not in Photos), duration, analysis rate;
   - the pose sequence (§2.2);

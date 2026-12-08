@@ -311,6 +311,22 @@ final class LibraryAssetRelinkTests: XCTestCase {
         XCTAssertEqual(restored.sources.first?.cloudID, "cloud-source")
     }
 
+    /// A discarded draft's take never reached Photos, so its source names no video to find: on a new
+    /// phone, a video recorded at the same moment and of the same length is not taken for it.
+    func testADiscardedDraftsSourceIsNotMatchedToAVideo() async {
+        let source = Draft.assetIdentifierPrefix + UUID().uuidString
+        _ = savedLibrary(on: "old-phone", source: source)
+        let restored = makeLibrary(on: "new-phone")
+        let newPhotos = FakePhotos(assets: [
+            .init(localID: "old-export", cloudID: "cloud-export"),
+            .init(localID: "same-moment", createdAt: recorded, duration: 30)
+        ])
+        await restored.relinkAssets(using: newPhotos.lookup)
+
+        XCTAssertEqual(restored.sources.first?.assetID, source)
+        XCTAssertEqual(restored.clips.first?.sourceAssetID, source)
+    }
+
     /// Under limited access a video outside the selection looks gone, so the match by date and
     /// duration waits for full access; the map by iCloud identifier is exact and doesn't.
     func testUnderLimitedAccessOnlyTheICloudMatchRuns() async {

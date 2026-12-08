@@ -30,6 +30,10 @@ final class DraftStore: ObservableObject {
     /// The drafts open on Home's cover, which expiry passes over until they close.
     private var openIDs: Set<UUID> = []
     private var publishIsScheduled = false
+    /// Each draft's latest write off the main actor (its analysis, or what the camera scored live),
+    /// which waits for the one before it. A read of either waits for it, and a removed draft's
+    /// folder goes only after it, so no write lands in a folder already gone.
+    private var writes: [UUID: Task<Void, Never>] = [:]
 
     private nonisolated static let logger = Logger(subsystem: "com.hoiekim.turnip", category: "DraftStore")
 
@@ -56,10 +60,11 @@ final class DraftStore: ObservableObject {
         VideoPoseArchive(directory: folder(for: id)?.appendingPathComponent("Pose", isDirectory: true))
     }
 
-    /// The analysis the draft's clips were cut from, read off the main actor; `nil` when none was
-    /// kept or it can't be read.
+    /// The analysis the draft's clips were cut from, read off the main actor once any write of it
+    /// still going has landed; `nil` when none was kept or it can't be read.
     func analysis(for id: UUID) async -> DraftAnalysis? {
         guard let url = folder(for: id)?.appendingPathComponent("analysis.json") else { return nil }
+        await writesLanded(for: id)
         return await Task.detached(priority: .userInitiated) {
             guard let data = try? Data(contentsOf: url) else { return nil }
             return try? JSONDecoder().decode(DraftAnalysis.self, from: data)
@@ -109,10 +114,11 @@ final class DraftStore: ObservableObject {
     }
 
     /// Keeps `analysis` with the draft, written off the main actor: a long take's pose is
-    /// megabytes. Best effort: a draft whose analysis is lost reopens with its clips and no pose.
+    /// megabytes. Best effort: a draft whose analysis is lost reopens on Processing, as one never
+    /// analyzed does, where "Clip it" brings back its clips.
     func saveAnalysis(_ analysis: DraftAnalysis, for id: UUID) {
-        guard let url = folder(for: id)?.appendingPathComponent("analysis.json") else { return }
-        Task.detached(priority: .utility) {
+        guard all[id] != nil, let url = folder(for: id)?.appendingPathComponent("analysis.json") else { return }
+        enqueueWrite(for: id) {
             do {
                 try JSONEncoder().encode(analysis).write(to: url, options: .atomic)
             } catch {
@@ -124,10 +130,10 @@ final class DraftStore: ObservableObject {
     /// Keeps what the camera scored live of the take in the draft's pose archive, off the main
     /// actor, as the shared archive keeps it for a take in Photos: analyzing the draft reuses it.
     func keepLivePose(_ pose: PartialPoseFrames, for draft: Draft) {
-        guard let url = videoURL(for: draft.id) else { return }
+        guard all[draft.id] != nil, let url = videoURL(for: draft.id) else { return }
         let archive = poseArchive(for: draft.id)
         let identifier = draft.assetIdentifier
-        Task.detached(priority: .utility) {
+        enqueueWrite(for: draft.id) {
             if let fingerprint = await VideoPoseArchive.Fingerprint.of(AVURLAsset(url: url)) {
                 archive.keep(pose, for: identifier, fingerprint: fingerprint)
             }
@@ -135,8 +141,10 @@ final class DraftStore: ObservableObject {
     }
 
     /// Copies the pose kept with the draft into the shared archive under the Photos identifier its
-    /// take landed as, so analyzing the video from the gallery later reuses it.
+    /// take landed as, so analyzing the video from the gallery later reuses it. Waits for the
+    /// draft's own pose to be kept first.
     func archivePose(of id: UUID, asSavedVideo assetIdentifier: String, in shared: VideoPoseArchive = .shared) async {
+        await writesLanded(for: id)
         guard let draft = all[id], let url = videoURL(for: id) else { return }
         let archive = poseArchive(for: id)
         let draftIdentifier = draft.assetIdentifier
@@ -238,9 +246,35 @@ final class DraftStore: ObservableObject {
     private func remove(_ id: UUID) {
         all[id] = nil
         if let folder = folder(for: id) {
-            try? FileManager.default.removeItem(at: folder)
+            if let pending = writes.removeValue(forKey: id) {
+                Task.detached(priority: .utility) {
+                    await pending.value
+                    try? FileManager.default.removeItem(at: folder)
+                }
+            } else {
+                try? FileManager.default.removeItem(at: folder)
+            }
         }
         publish()
+    }
+
+    /// Runs `work` off the main actor after the draft's write before it.
+    private func enqueueWrite(for id: UUID, _ work: @escaping @Sendable () async -> Void) {
+        let previous = writes[id]
+        writes[id] = Task.detached(priority: .utility) {
+            await previous?.value
+            await work()
+        }
+    }
+
+    /// Returns once every write of the draft started so far has landed.
+    private func writesLanded(for id: UUID) async {
+        while let pending = writes[id] {
+            await pending.value
+            if writes[id] == pending {
+                writes[id] = nil
+            }
+        }
     }
 
     /// Publishes on the main actor's next turn, once however many changes come before it.
