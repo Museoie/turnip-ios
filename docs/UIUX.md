@@ -1,5 +1,10 @@
 # Turnip — UI/UX Flow (v1 MVP)
 
+*Rev 47 · 2026-12-07 · Clip List (§3)'s "Delete 2 Clips" removes the marked
+clips at once, with no question in between, and a grid scrolled past where it
+now ends goes back to its end: a slide, or a cut where the slide would cross a
+whole emptied row.*
+
 *Rev 46 · 2026-12-07 · A camera take stays out of Photos until Save Clips: it
 is a draft in the app's own storage from the moment recording stops, kept a
 day, and Home lists drafts above the videos (§1, §1b). A draft's Clip List
@@ -847,10 +852,16 @@ Retired into Name Clips on 2026-10-27 (Rev 21) and back in front of it since
   grid do: the title counts the marked clips ("2 Selected"), a tile tap marks
   or unmarks it with a check circle in its top-trailing corner instead of
   opening Name Clips, the back chevron and "+" stand down until "Cancel", and
-  the bottom bar's one button, "Delete 2 Clips", asks once and then removes
-  every marked clip, with no restore, as Name Clips' "Remove this clip" does
-  one. A clip already in Photos stays there. The grid then leaves selecting.
-  The tiles keep playing throughout.
+  the bottom bar's one button, "Delete 2 Clips", removes every marked clip at
+  once, with no question in between and no restore, as Name Clips' "Remove
+  this clip" does one. A clip already in Photos stays there. The grid then
+  leaves selecting: the tiles left slide up over the gaps, and a grid scrolled
+  past where it now ends slides back to its end. Where a whole emptied row
+  would lie between the last tile left and the screen, the grid cuts to its
+  end instead, an exception to "An automatic change moves, it never cuts"
+  (above): that slide would show only empty rows, so it teaches nothing. From
+  iOS 18, which reports which tiles are on screen; before it, the grid always
+  slides. The tiles keep playing throughout.
 - With clips, the bottom bar's "Save Clips" exports and saves every clip shown
   not yet in Photos, exactly as Name Clips' does on its last clip (§3a): the same
   spinner, failure alert and retry, clip library record and contribution

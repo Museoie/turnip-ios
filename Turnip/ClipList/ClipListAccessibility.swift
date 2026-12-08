@@ -36,7 +36,7 @@ enum ClipListAccessibility {
         String(localized: "named \(ListFormatter.localizedString(byJoining: names))")
     }
 
-    /// The selection's delete button, and the button that confirms it: "Delete 3 Clips".
+    /// The selection's delete button: "Delete 3 Clips".
     static func deleteClips(count: Int) -> String {
         count == 1 ? String(localized: "Delete 1 Clip") : String(localized: "Delete \(count) Clips")
     }

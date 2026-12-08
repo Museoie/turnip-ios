@@ -39,7 +39,14 @@ struct ClipListView: View {
     @State private var addedClipID: UUID?
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
-    @State private var isConfirmingDelete = false
+    /// The clips whose tiles are at least half on screen, which a delete reads (iOS 18 on; empty
+    /// before, where every delete slides).
+    @State private var clipsOnScreen: Set<UUID> = []
+    /// How many tiles the grid lays across, for a delete to tell which row a tile lands in.
+    @State private var gridColumns = 2
+    /// Counts the deletes that cut to the grid's end, each of which the grid answers by scrolling
+    /// there at once.
+    @State private var endJumps = 0
     @State private var contribution: ContributionPlan?
     @State private var isShowingContribution = false
     @State private var isFiltering = false
@@ -75,6 +82,16 @@ struct ClipListView: View {
     }
 
     private var clips: [ClipListItem] { viewModel.clipsToName }
+
+    /// The grid's id, whose bottom edge a cut to the grid's end lines up with the screen's.
+    private static let gridID = "clip-grid"
+
+    /// A change made at once, with no animation.
+    private static var cut: Transaction {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        return transaction
+    }
 
     /// The marked clips still on the grid, in grid order.
     private var selectedIDs: [UUID] { clips.map(\.id).filter(selection.contains) }
@@ -133,14 +150,6 @@ struct ClipListView: View {
             message: isNaming ? Binding<String?>.constant(nil) : $viewModel.saveFailureMessage)
         .sheet(isPresented: $isShowingContribution, onDismiss: popToRoot) { contributionSheet }
         .sheet(isPresented: $isFiltering) { ClipFilterSheet(viewModel: viewModel) }
-        .confirmationDialog(
-            ClipListAccessibility.deleteClips(count: selectedIDs.count),
-            isPresented: $isConfirmingDelete, titleVisibility: .hidden
-        ) {
-            Button(
-                ClipListAccessibility.deleteClips(count: selectedIDs.count), role: .destructive,
-                action: deleteSelected)
-        }
         .navigationDestination(isPresented: $isNaming) {
             NameClipsView(
                 viewModel: viewModel, startIndex: namingStart, vocabulary: vocabulary, account: account,
@@ -177,11 +186,17 @@ struct ClipListView: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(gridLabel)
                     .accessibilityIdentifier("clip-grid")
+                    .id(Self.gridID)
                 }
                 .onChange(of: addedClipID) { id in
                     guard let id else { return }
                     withAnimation(.easeInOut(duration: 0.3)) { scroller.scrollTo(id, anchor: .bottom) }
                 }
+                .onChange(of: endJumps) { _ in
+                    withTransaction(Self.cut) { scroller.scrollTo(Self.gridID, anchor: .bottom) }
+                }
+                .onAppear { gridColumns = columns }
+                .onChange(of: columns) { gridColumns = $0 }
             }
         }
         .safeAreaInset(edge: .top) {
@@ -220,6 +235,13 @@ struct ClipListView: View {
             ClipTileCaption(item: item, width: side)
         }
         .id(item.id)
+        .onScrollVisibility { isOnScreen in
+            if isOnScreen {
+                clipsOnScreen.insert(item.id)
+            } else {
+                clipsOnScreen.remove(item.id)
+            }
+        }
     }
 
     /// A tile's tap: Name Clips on its clip, or, while selecting, a mark on or off it.
@@ -285,15 +307,38 @@ struct ClipListView: View {
 
     /// Removes every marked clip at once, as Name Clips' "Remove this clip" removes one, and leaves
     /// selecting. A clip already in Photos stays there, as it does from Name Clips.
+    ///
+    /// The tiles left slide up over the gaps, and a grid scrolled past where it now ends slides
+    /// back to its end. When a whole emptied row would lie between the last tile left and the
+    /// screen, that is a cut to the end instead: the slide would cross rows with nothing in them,
+    /// a blank screen on the way.
     private func deleteSelected() {
         let removed = selectedIDs
-        withAnimation(.easeInOut(duration: 0.3)) {
+        let cutsToEnd = emptiesRowsAboveScreen(removing: removed.count)
+        withTransaction(cutsToEnd ? Self.cut : Transaction(animation: .easeInOut(duration: 0.3))) {
             for id in removed {
                 viewModel.delete(id)
             }
+            if cutsToEnd { endJumps += 1 }
         }
         isSelecting = false
         selection = []
+    }
+
+    /// Whether removing `removedCount` of the clips shown leaves at least one whole row, emptied,
+    /// between the row of the last clip left and the first row on screen. A slot (a place in the
+    /// grid's order, the Original first) keeps its place on screen, and the clips left fill the
+    /// first of the clips' slots. Removing every clip leaves the empty state, which fades in over
+    /// the grid instead.
+    private func emptiesRowsAboveScreen(removing removedCount: Int) -> Bool {
+        let leadingSlots = viewModel.isDraft ? 1 : 0
+        let keptCount = clips.count - removedCount
+        guard keptCount > 0,
+              let firstOnScreen = clips.firstIndex(where: { clipsOnScreen.contains($0.id) })
+        else { return false }
+        let lastKeptRow = (leadingSlots + keptCount - 1) / gridColumns
+        let firstRowOnScreen = (leadingSlots + firstOnScreen) / gridColumns
+        return firstRowOnScreen > lastKeptRow + 1
     }
 
     // MARK: - Chrome
@@ -410,12 +455,10 @@ struct ClipListView: View {
         return clipsValue + " " + ClipListAccessibility.andOriginalValue
     }
 
-    /// The selection's one action, asking first: the marked clips go with no restore.
+    /// The selection's one action: the marked clips go at once, with no restore.
     private var deleteBar: some View {
         let count = selectedIDs.count
-        return Button(role: .destructive) {
-            isConfirmingDelete = true
-        } label: {
+        return Button(role: .destructive, action: deleteSelected) {
             Label(
                 count == 0 ? String(localized: "Delete") : ClipListAccessibility.deleteClips(count: count),
                 systemImage: "trash")
@@ -497,6 +540,19 @@ struct ClipListView: View {
                 account: account,
                 thumbnail: { await viewModel.thumbnail(for: $0) },
                 confirm: { source in Task { await outbox.confirm(source) } })
+        }
+    }
+}
+
+private extension View {
+    /// Calls `action` with true as the view comes at least half into its scroll view's visible
+    /// area, and with false as it leaves. Only from iOS 18, where scroll views report it.
+    @ViewBuilder
+    func onScrollVisibility(_ action: @escaping (Bool) -> Void) -> some View {
+        if #available(iOS 18.0, *) {
+            onScrollVisibilityChange(threshold: 0.5, action)
+        } else {
+            self
         }
     }
 }
