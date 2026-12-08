@@ -260,8 +260,8 @@ final class NameClipsTests: XCTestCase {
     }
 
     /// A save whose clips couldn't be sent goes straight to Home and keeps the offer for one that
-    /// could: a clip with no name, a video with no pose analysis ("Clip it"), a clip of someone
-    /// else, a build with no farm.
+    /// could: a clip with no name, a video with no pose analysis ("Clip it"), one whose pose
+    /// tracking was mostly lost, a clip of someone else, a build with no farm.
     func testSaveClipsKeepsTheOfferForClipsThatCouldBeSent() async {
         let settings = Self.settingsSuite()
         let offer = Self.offer(over: settings)
@@ -271,6 +271,10 @@ final class NameClipsTests: XCTestCase {
         let saves: [(String, ClipListViewModel)] = [
             ("no name", viewModel([item(1)], poseFrames: posed, offerContributing: offer)),
             ("no pose", viewModel([item(1, names: Self.cork)], offerContributing: offer)),
+            // Pose only at the very start and end: the clip from 1 s to 2 s is all gaps.
+            ("pose mostly lost", viewModel(
+                [item(1, names: Self.cork)], poseFrames: Self.posed(from: 0, to: 0.3) + Self.posed(from: 9, to: 10),
+                offerContributing: offer)),
             ("someone else", someoneElse)
         ]
         let noFarm = viewModel([item(1, names: Self.cork)], poseFrames: posed, offerContributing: offer)
@@ -282,6 +286,26 @@ final class NameClipsTests: XCTestCase {
         let noFarmOutcome = await saveOutcome(of: noFarm, farm: nil)
         XCTAssertEqual(noFarmOutcome, "finished", "no farm")
         XCTAssertFalse(settings.hasBeenOfferedContributing)
+    }
+
+    /// The screen stays saving until the outcome is known: the offer is read after the clips are in
+    /// Photos, and a tap or Back landing while it is would otherwise find the screen free.
+    func testSaveClipsStaysSavingWhileTheOfferIsRead() async {
+        var model: ClipListViewModel?
+        var savingWhileOffered = false
+        model = viewModel(
+            [item(1, names: Self.cork)], poseFrames: Self.posed(from: 0, to: 10),
+            offerContributing: {
+                savingWhileOffered = model?.isSaving ?? false
+                return false
+            })
+        guard let saving = model else { return XCTFail("no view model") }
+
+        let outcome = await saveOutcome(of: saving, farm: ScriptedFarm([]))
+
+        XCTAssertEqual(outcome, "finished")
+        XCTAssertTrue(savingWhileOffered, "the screen was free while the offer was read")
+        XCTAssertFalse(saving.isSaving)
     }
 
     /// An account that has agreed, and then turned the switch off, isn't offered it again.

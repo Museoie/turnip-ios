@@ -669,6 +669,11 @@ final class ClipListViewModel: ObservableObject {
         guard !isSaving else { return false }
         isSaving = true
         defer { isSaving = false }
+        return await writeToPhotosAndLibrary()
+    }
+
+    /// `save()`'s work, for a caller that already holds `isSaving`.
+    private func writeToPhotosAndLibrary() async -> Bool {
         // A draft's take, when it is kept, goes to Photos before any clip: the clips name it as
         // their source from the first.
         guard await saveOriginalIfKept() else { return false }
@@ -1048,7 +1053,12 @@ extension ClipListViewModel {
     /// agreed, offers contributing (`ContributionInvitation`): the sheet opens on "Help improve
     /// Turnip?". Offered once, so every later save goes straight to Home.
     func saveClips(account: FarmAccount, outbox: ContributionOutbox) async -> SaveClipsOutcome {
-        guard await save() else { return .failed }
+        // Held until the outcome is known, not only while clips are written: the offer reads the
+        // storefront afterwards, and a tap or Back landing then could use the offer up unshown.
+        guard !isSaving else { return .failed }
+        isSaving = true
+        defer { isSaving = false }
+        guard await writeToPhotosAndLibrary() else { return .failed }
         guard account.isAvailable else { return .finished }
         guard settingsProvider().contributesClips else { return await offerOutcome(account: account) }
         let plan = contributionPlan()
