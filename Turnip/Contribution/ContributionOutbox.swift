@@ -201,8 +201,11 @@ final class ContributionOutbox: ObservableObject {
     // MARK: - Queueing
 
     /// The confirmation sheet's Confirm: the agreement every later save rides on, and this save's
-    /// clips. The farm records the agreement before the first upload (`attempt`).
+    /// clips. The farm records the agreement before the first upload (`attempt`). Agreeing turns
+    /// Contribute named clips on, which it already is unless the sheet came from the save that
+    /// offers contributing (`ContributionInvitation`).
     func confirm(_ source: SourceContribution) async {
+        if !settings.contributesClips { settings.contributesClips = true }
         account.credentials.recordConsent()
         await enqueue(source)
     }

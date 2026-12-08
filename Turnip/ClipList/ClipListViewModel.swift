@@ -61,6 +61,10 @@ typealias RankClipNames = @MainActor (
     _ embedding: ClipEmbedding?, _ proposal: ModelProposal?, _ used: [String], _ given: [ClipName]
 ) -> PersonalSuggestions
 
+/// Whether a save offers contributing, recording the offer when it does
+/// (`ContributionInvitation.offerOnce`).
+typealias OfferContributing = @MainActor () async -> Bool
+
 /// Names which of a clip's two independently-failable steps broke: export and the
 /// Photos-library write fail independently (e.g. Photos permission revoked
 /// mid-save), and the fix differs, so the failure message names the step.
@@ -234,6 +238,7 @@ final class ClipListViewModel: ObservableObject {
     /// The names the user gave saved clips, the most recent first (`ClipLibrary.recentNames`).
     private let recentNames: @MainActor () -> [String]
     private let readTorsoColor: ReadTorsoColor
+    private let offerContributing: OfferContributing
     /// The pose stored for each person with a saved clip, `nil` standing for a clip with no person:
     /// a retry after a partial failure keeps what the first run stored.
     private var storedPoseIDs: [Int?: String] = [:]
@@ -317,6 +322,7 @@ final class ClipListViewModel: ObservableObject {
         },
         recentNames: @escaping @MainActor () -> [String] = { ClipLibrary.shared.recentNames },
         readTorsoColor: @escaping ReadTorsoColor = { await TorsoColorReader().color(of: $0, in: $1) },
+        offerContributing: @escaping OfferContributing = { await ContributionInvitation.offerOnce() },
         makeDirectory: @escaping @Sendable () -> URL = defaultExportDirectory,
         settingsProvider: @escaping @MainActor () -> TurnipSettings = { TurnipSettingsStore.shared.current },
         announce: @escaping AccessibilityAnnouncing = postAccessibilityAnnouncement,
@@ -347,6 +353,7 @@ final class ClipListViewModel: ObservableObject {
         self.rankNames = rankNames
         self.recentNames = recentNames
         self.readTorsoColor = readTorsoColor
+        self.offerContributing = offerContributing
         self.makeDirectory = makeDirectory
         self.settingsProvider = settingsProvider
         self.announce = announce
@@ -903,7 +910,13 @@ extension ClipListViewModel {
     /// The contribution the saved, named clips make — none while Settings' Contribute named clips
     /// is off, or for a video with no pose analysis.
     func contributionPlan() -> ContributionPlan {
-        let contributes = settingsProvider().contributesClips && hasPose
+        contributionPlan(contributing: settingsProvider().contributesClips)
+    }
+
+    /// The contribution the saved, named clips would make with Contribute named clips
+    /// `contributing`: what the save that offers contributing shows before the switch is on.
+    private func contributionPlan(contributing: Bool) -> ContributionPlan {
+        let contributes = contributing && hasPose
         return ContributionPlan(
             clips: contributes ? items.filter { !$0.isOriginal && $0.isSaved && !$0.names.isEmpty } : [],
             videoID: VideoIdentity.videoID(forAssetIdentifier: sourceAssetID),
@@ -1019,6 +1032,9 @@ enum SaveClipsOutcome {
     case finished
     /// Every clip is in Photos, and the contribution sheet asks before Home.
     case asksToContribute(ContributionPlan)
+    /// Every clip is in Photos, and with Contribute named clips off, the contribution sheet first
+    /// asks whether to contribute at all, then asks as `asksToContribute` does, before Home.
+    case invitesToContribute(ContributionPlan)
 }
 
 extension ClipListViewModel {
@@ -1027,13 +1043,29 @@ extension ClipListViewModel {
     /// the farm can take it, the sheet asks if this account hasn't agreed yet; once it has, the
     /// clips go to the outbox and Home doesn't wait for their upload. A save with only clips of
     /// someone else has nothing to send, so it asks nothing.
+    ///
+    /// With the switch off, the first save whose clips could be sent, by an account that hasn't
+    /// agreed, offers contributing (`ContributionInvitation`): the sheet opens on "Help improve
+    /// Turnip?". Offered once, so every later save goes straight to Home.
     func saveClips(account: FarmAccount, outbox: ContributionOutbox) async -> SaveClipsOutcome {
         guard await save() else { return .failed }
+        guard account.isAvailable else { return .finished }
+        guard settingsProvider().contributesClips else { return await offerOutcome(account: account) }
         let plan = contributionPlan()
-        guard account.isAvailable, plan.hasReadyClips else { return .finished }
+        guard plan.hasReadyClips else { return .finished }
         guard account.credentials.hasConsented else { return .asksToContribute(plan) }
         if let source = plan.source { await outbox.enqueue(source) }
         return .finished
+    }
+
+    /// A save with Contribute named clips off: the offer, when its clips could be sent, the account
+    /// hasn't agreed, and contributing hasn't been offered before.
+    private func offerOutcome(account: FarmAccount) async -> SaveClipsOutcome {
+        let plan = contributionPlan(contributing: true)
+        guard plan.source != nil, !account.credentials.hasConsented, await offerContributing() else {
+            return .finished
+        }
+        return .invitesToContribute(plan)
     }
 }
 

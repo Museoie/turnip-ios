@@ -14,7 +14,7 @@ final class NameClipsTests: XCTestCase {
 
     private func viewModel(
         _ items: [ClipListItem], poseFrames: [PoseFrameResult] = [], contributes: Bool = false,
-        exportFails: Bool = false
+        exportFails: Bool = false, offerContributing: @escaping OfferContributing = { false }
     ) -> ClipListViewModel {
         ClipListViewModel(
             items: items, poseFrames: poseFrames, asset: AVURLAsset(url: URL(fileURLWithPath: "/dev/null")),
@@ -24,6 +24,7 @@ final class NameClipsTests: XCTestCase {
                 return URL(fileURLWithPath: "/tmp/fake.mp4")
             },
             saveToPhotos: { url, _ in url.lastPathComponent }, recordSaved: { _ in [] },
+            offerContributing: offerContributing,
             makeDirectory: {
                 FileManager.default.temporaryDirectory.appendingPathComponent("turnip-test-\(UUID().uuidString)")
             },
@@ -173,6 +174,7 @@ final class NameClipsTests: XCTestCase {
         case .failed: return "failed"
         case .finished: return "finished"
         case .asksToContribute: return "asks"
+        case .invitesToContribute: return "invites"
         }
     }
 
@@ -210,8 +212,8 @@ final class NameClipsTests: XCTestCase {
         await outbox.cancelAll()
     }
 
-    /// With nothing to send — Contribute named clips off, or no farm in this build — the save goes
-    /// straight to Home.
+    /// With nothing to send — Contribute named clips off and contributing already offered, or no
+    /// farm in this build — the save goes straight to Home.
     func testSaveClipsGoesHomeWithNothingToSend() async {
         let off = viewModel([item(1, names: Self.cork)], poseFrames: Self.posed(from: 0, to: 10))
         let offOutcome = await saveOutcome(of: off, farm: ScriptedFarm([]))
@@ -220,6 +222,83 @@ final class NameClipsTests: XCTestCase {
         let noFarm = viewModel([item(1, names: Self.cork)], poseFrames: Self.posed(from: 0, to: 10), contributes: true)
         let noFarmOutcome = await saveOutcome(of: noFarm, farm: nil)
         XCTAssertEqual(noFarmOutcome, "finished")
+    }
+
+    // MARK: - Offering contributing
+
+    private static func settingsSuite() -> TurnipSettingsStore {
+        TurnipSettingsStore(defaults: UserDefaults(suiteName: "NameClipsTests-\(UUID().uuidString)")!)
+    }
+
+    /// The offer over `settings`, on a storefront where contributing is offered.
+    private static func offer(over settings: TurnipSettingsStore) -> OfferContributing {
+        { await ContributionInvitation.offerOnce(settings: settings, availability: { .available }) }
+    }
+
+    /// The whole flow with Contribute named clips off: a clip of the user, named, on an analyzed
+    /// video, saved. That save offers contributing with the clips it would send, before Home; the
+    /// next save goes straight to Home.
+    func testSaveClipsOffersContributingOnceWithTheSwitchOff() async {
+        let settings = Self.settingsSuite()
+        let clip = item(1, person: 1, names: Self.cork)
+        let first = viewModel(
+            [clip], poseFrames: Self.posed(from: 0, to: 10), offerContributing: Self.offer(over: settings))
+        let account = makeAccount(farm: ScriptedFarm([]))
+
+        let outcome = await first.saveClips(account: account, outbox: makeOutbox(account))
+
+        guard case .invitesToContribute(let plan) = outcome else {
+            return XCTFail("the save didn't offer contributing")
+        }
+        XCTAssertEqual(plan.source?.clips.map(\.clipID), [clip.id])
+        XCTAssertTrue(settings.hasBeenOfferedContributing)
+        let second = viewModel(
+            [item(1, names: Self.cork)], poseFrames: Self.posed(from: 0, to: 10),
+            offerContributing: Self.offer(over: settings))
+        let secondOutcome = await saveOutcome(of: second, farm: ScriptedFarm([]))
+        XCTAssertEqual(secondOutcome, "finished")
+    }
+
+    /// A save whose clips couldn't be sent goes straight to Home and keeps the offer for one that
+    /// could: a clip with no name, a video with no pose analysis ("Clip it"), a clip of someone
+    /// else, a build with no farm.
+    func testSaveClipsKeepsTheOfferForClipsThatCouldBeSent() async {
+        let settings = Self.settingsSuite()
+        let offer = Self.offer(over: settings)
+        let posed = Self.posed(from: 0, to: 10)
+        let someoneElse = viewModel([item(1, names: Self.cork)], poseFrames: posed, offerContributing: offer)
+        someoneElse.setIsMe(false, for: someoneElse.clipsToName[0].id)
+        let saves: [(String, ClipListViewModel)] = [
+            ("no name", viewModel([item(1)], poseFrames: posed, offerContributing: offer)),
+            ("no pose", viewModel([item(1, names: Self.cork)], offerContributing: offer)),
+            ("someone else", someoneElse)
+        ]
+        let noFarm = viewModel([item(1, names: Self.cork)], poseFrames: posed, offerContributing: offer)
+
+        for (label, model) in saves {
+            let outcome = await saveOutcome(of: model, farm: ScriptedFarm([]))
+            XCTAssertEqual(outcome, "finished", label)
+        }
+        let noFarmOutcome = await saveOutcome(of: noFarm, farm: nil)
+        XCTAssertEqual(noFarmOutcome, "finished", "no farm")
+        XCTAssertFalse(settings.hasBeenOfferedContributing)
+    }
+
+    /// An account that has agreed, and then turned the switch off, isn't offered it again.
+    func testSaveClipsDoesNotOfferContributingToAnAccountThatAgreed() async {
+        let settings = Self.settingsSuite()
+        let model = viewModel(
+            [item(1, names: Self.cork)], poseFrames: Self.posed(from: 0, to: 10),
+            offerContributing: Self.offer(over: settings))
+        let credentials = FarmCredentials(store: MemorySecrets())
+        credentials.signedIn(sessionToken: "tok", appleUserID: "user-1")
+        credentials.agreeAndRecordOnFarm()
+        let account = FarmAccount(client: ScriptedFarm([]).client, credentials: credentials)
+
+        let outcome = await model.saveClips(account: account, outbox: makeOutbox(account))
+
+        guard case .finished = outcome else { return XCTFail("an account that agreed was offered contributing") }
+        XCTAssertFalse(settings.hasBeenOfferedContributing)
     }
 
     // MARK: - Card size
