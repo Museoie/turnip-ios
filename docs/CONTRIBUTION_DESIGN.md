@@ -368,6 +368,17 @@ frames are part of the session pose.
   is uploaded, and refuses uploads from an account that hasn't agreed
   to its current version. An agreement to an older version is asked
   again on the next save.
+
+  Like the offer above, the Settings footer says "improve", not
+  "train". This disclosure keeps "models
+  already trained on them stay": it states what deletion can't undo,
+  models that already exist, rather than inviting anything to be
+  trained, and "trained" is the precise word for it. *(Judgment call:
+  kept rather than reworded and raised to version 4, which would ask
+  every account again for words that mean the same.)*
+  `site/privacy.html` does the same: "improve" where it says why clips
+  are sent, "training" and "trained" where it limits what they are used
+  for and says what deletion can't undo.
 - A contributed clip needs at least one trick name, given in the core
   flow (`PROFILE_DESIGN.md` §4); a clip with no names is never
   contributed.

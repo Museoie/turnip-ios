@@ -136,6 +136,9 @@ enum ContributionDisclosure {
         Contributions stay linked to your account until you delete it, or until it goes 24 months \
         without use.
         """)
+    /// Keeps "trained" where the rest of the contribution copy says "improve": it states what
+    /// deletion can't undo, models that already exist, rather than inviting any training
+    /// (`CONTRIBUTION_DESIGN.md` §3.3).
     static let deletionReach = String(localized: """
         Deleting your account deletes all your contributions. Models already trained on them stay \
         as they are. Backups of the farm keep deleted data for up to 30 days.
@@ -177,7 +180,7 @@ enum ContributionDisclosure {
         up again by itself. Turning this off cancels what's still waiting.
         """)
     static let accountFooter = String(localized: """
-        Signing in lets you contribute named clips to train Turnip's trick detection. \
+        Signing in lets you contribute named clips to help improve Turnip's trick detection. \
         Nothing else in the app needs an account.
         """)
     static var accountDeletion: String { "\(linkWindow) \(deletionReach)" }
