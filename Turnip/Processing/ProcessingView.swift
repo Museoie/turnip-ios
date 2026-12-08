@@ -108,6 +108,7 @@ struct ProcessingView<Destination: View>: View {
     /// by the drag's own end, or — when a committed browse is cancelled rather than landing —
     /// by `browsingNeighbor` clearing with this screen still up.
     @State private var dragTranslation: CGFloat = 0
+    @State private var settle = BrowseSwipe.Settle()
     /// The neighbor a finished swipe committed to. Set from the moment the page starts its
     /// slide off screen until the browse lands (this screen is replaced) or falls through
     /// (the page springs back); further drags are ignored meanwhile, so an impatient second
@@ -224,6 +225,7 @@ struct ProcessingView<Destination: View>: View {
                 page
                     .offset(x: dragTranslation)
             }
+            .animation(for: settle)
             // The strip is draggable edge to edge, whatever each branch happens to draw —
             // `videoStage`'s player is a `UIViewRepresentable`, and the status states leave
             // transparent space around their text. The backdrop behind covers the rest of the
@@ -632,7 +634,7 @@ struct ProcessingView<Destination: View>: View {
     private func commit(_ direction: BrowseSwipe.Direction) {
         committedDirection = direction
         player?.pause()
-        withAnimation(.easeOut(duration: Self.slideDuration)) {
+        settle.play(.easeOut(duration: Self.slideDuration)) {
             dragTranslation = direction == .previous ? pageSize.width : -pageSize.width
         }
         Task { @MainActor in
@@ -647,7 +649,7 @@ struct ProcessingView<Destination: View>: View {
 
     private func springBack() {
         committedDirection = nil
-        withAnimation(.easeOut(duration: 0.2)) { dragTranslation = 0 }
+        settle.play(.easeOut(duration: 0.2)) { dragTranslation = 0 }
     }
 
     /// The full-window surface the swipe is measured and hit-tested against. A `.background`

@@ -21,6 +21,7 @@ struct LibraryNamingView: View {
     @State private var index = 0
     @State private var dragOffset: CGFloat = 0
     @State private var dragAxis: Axis?
+    @State private var settle = BrowseSwipe.Settle()
     @State private var draft = ""
     @FocusState private var isFieldFocused: Bool
     @State private var screenSize: CGSize = .zero
@@ -157,6 +158,7 @@ struct LibraryNamingView: View {
                     }
                 }
             }
+            .animation(for: settle)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
             .contentShape(Rectangle())
             .simultaneousGesture(pagingGesture)
@@ -215,7 +217,7 @@ struct LibraryNamingView: View {
                 switch direction {
                 case .next: go(to: index + 1)
                 case .previous: go(to: index - 1)
-                case nil: withAnimation(Self.slide) { dragOffset = 0 }
+                case nil: settle.play(Self.slide) { dragOffset = 0 }
                 }
             }
     }
@@ -225,7 +227,7 @@ struct LibraryNamingView: View {
     private func go(to target: Int) {
         guard clips.indices.contains(target) else { return }
         commitDraft()
-        withAnimation(Self.slide) {
+        settle.play(Self.slide) {
             index = target
             dragOffset = 0
         }

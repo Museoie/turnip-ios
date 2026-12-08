@@ -1,8 +1,13 @@
 # Turnip — UI/UX Flow (v1 MVP)
 
-*Rev 43 · 2026-12-07 · The Profile's gallery opens grouped by date and by
+*Rev 44 · 2026-12-07 · The Profile's gallery opens grouped by date and by
 trick, each day's rows under its date; either grouping can be turned off from
 its menu (`PROFILE_DESIGN.md` §7).*
+
+*Rev 43 · 2026-12-07 · Settings (§1a) is reachable from the Profile tab as well
+as Home: the Profile's wordmark bar carries the same trailing settings gear
+(`ProfileNavigationBar`), and on iPhone Duo the gear stays at the top of the
+vertical bar on both root tabs.*
 
 *Rev 42 · 2026-12-01 · The Profile's gallery groups by date as well as by
 trick: two toggles, "Group by date" and "Group by trick", put each day's rows
@@ -391,7 +396,7 @@ everything, pager and bar alike. `RootTabView` presents it, and owns the one
 `VideoLibraryViewModel` it shares with Home — a finished recording needs to
 hand its asset into the same `select(_:)` a tapped gallery tile calls, so the
 pick lands the way tapping a tile always has. It presents Settings (§1a)
-too, since on iPhone Duo the gear sits outside Home (below).
+too, shared by both root tabs and iPhone Duo's vertical bar (below).
 
 The pill is a true overlay, not a safe-area inset — the gallery grid and the
 Profile scroll underneath it rather than stopping short, so it reads as
@@ -407,8 +412,9 @@ the full screen and its own back chevron, reappearing once back at the grid.
 
 Profile ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §5) is the page before
 Home: one scrolling page headed by the same "Turnip" wordmark Home leads
-with (`HomeHeader`, under the same transparent bar, `WordmarkNavigationBar`;
-§1), so the two headers line up across the swipe, saying "Your Profile stays
+with (`HomeHeader`, under the same transparent bar, `ProfileNavigationBar`,
+with the same trailing settings gear; §1, §1a), so the two headers line up
+across the swipe, saying "Your Profile stays
 on this iPhone.", with "Needs a name" while any saved clip has no name, a
 carousel of achievement cards with "Show More" to every achievement, and the
 gallery's rows by date and by trick, either of which the user can turn off,
@@ -428,9 +434,10 @@ items and tab bar. It reaches the app as a safe-area inset on that side alone
 — 84 pt, against none on the other. The system doesn't move custom bars into
 it, and Turnip's are custom, so `RootTabView` lays the column out itself the
 way Apple's guidance stacks it (`VerticalBar`): the page's own controls under
-the status bar — Home's filter and gear, nothing for the Profile — and the
-tab bar at its foot, the same pill turned on end. The floating bar and Home's
-bar controls are left off the page meanwhile, and the pager keeps to the safe
+the status bar — Home's filter above the settings gear, and the gear alone on
+the Profile — and the
+tab bar at its foot, the same pill turned on end. The floating bar and the root
+pages' bar controls are left off the page meanwhile, and the pager keeps to the safe
 area beside the column. Laid across the inset, a page `TabView` scrolls each
 page to its center inside it, half the bar's width short, which opened the
 app stuck partway into a swipe. Screens past the root — the camera,
@@ -526,19 +533,20 @@ default empty state, so it never reads as "your library is empty."
 
 ### 1a. Settings
 
-- Reached by tapping the gear at the trailing end of Home's header band, after the filter
-  (§1). On iOS 26 it is a real `ToolbarItem` in `HomeNavigationBar`'s bar, inside the bar's own
-  hit-testing hierarchy. That bar is visually transparent (`.toolbarBackground(.hidden, ...)`,
-  for the iOS 26 scroll-edge glass described under "1. Home / Video Gallery" above) but still
-  hit-tests its own frame ahead of SwiftUI content drawn under it, so a control drawn as content
-  inside that band is unreachable on a real device even though every static check
-  (touch-target size, accessibility identifier, screenshot coverage) passes, since none of them
-  exercises real hit-testing against a system nav bar. Before iOS 26 the bar is hidden outright
-  and the gear is a `ScrimIconButton` (`HomeSettingsButton`) in a corner overlay row, level with
-  the wordmark. On iPhone Duo the same `HomeSettingsButton` sits in the vertical bar's column
-  instead, under the filter ("Root navigation"). Presented as a sheet, by `RootTabView`, not pushed
-  onto the flow's `NavigationStack`: it has nothing to hand back to Home and isn't part of "pick a
-  video, get clips."
+- Reached by tapping the gear at the trailing end of Home's header band (after the filter, §1)
+  or Profile's header band. On iOS 26 it is a real `ToolbarItem` (`SettingsToolbarButton`) in
+  `HomeNavigationBar`'s and `ProfileNavigationBar`'s bar, inside the bar's own hit-testing
+  hierarchy. That bar is visually transparent (`.toolbarBackground(.hidden, ...)`, for the iOS 26
+  scroll-edge glass described under "1. Home / Video Gallery" above) but still hit-tests its own
+  frame ahead of SwiftUI content drawn under it, so a control drawn as content inside that band is
+  unreachable on a real device even though every static check (touch-target size, accessibility
+  identifier, screenshot coverage) passes, since none of them exercises real hit-testing against a
+  system nav bar. Before iOS 26 the bar is hidden outright and the gear is a `ScrimIconButton`
+  (`HomeSettingsButton`) in a corner overlay, level with the wordmark. On iPhone Duo the same
+  `HomeSettingsButton` sits in the vertical bar's column on both root tabs — under the filter on
+  Home, and alone on Profile ("Root navigation"). Presented as a sheet, by `RootTabView`, not
+  pushed onto either tab's `NavigationStack`: it has nothing to hand back to Home or Profile and
+  isn't part of "pick a video, get clips."
 - Four preferences on this screen, `UserDefaults`-backed (`Turnip/Settings/TurnipSettingsStore.swift`),
   each taking effect at its own integration point rather than needing a restart:
   - **Analysis mode** (segmented Real-time / Offline) — whether the camera scores pose live while

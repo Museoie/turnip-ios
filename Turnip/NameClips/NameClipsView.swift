@@ -31,6 +31,7 @@ struct NameClipsView: View {
     /// True from a drag's first movement until it ends or the system takes it (a call banner,
     /// Control Center). A taken drag never reaches `onEnded`, so its reset keys off this instead.
     @GestureState private var isDragging = false
+    @State private var settle = BrowseSwipe.Settle()
     @State private var draft = ""
     @FocusState private var isFieldFocused: Bool
     @State private var screenSize: CGSize = .zero
@@ -152,6 +153,7 @@ struct NameClipsView: View {
                     }
                 }
             }
+            .animation(for: settle)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
             .contentShape(Rectangle())
             // Simultaneous, so the controls and the page's own vertical scroll keep their touches.
@@ -202,7 +204,7 @@ struct NameClipsView: View {
                 switch direction {
                 case .next: go(to: index + 1)
                 case .previous: go(to: index - 1)
-                case nil: withAnimation(Self.slide) { dragOffset = 0 }
+                case nil: settle.play(Self.slide) { dragOffset = 0 }
                 }
             }
     }
@@ -212,7 +214,7 @@ struct NameClipsView: View {
     private func settleTakenDrag() {
         guard dragAxis != nil else { return }
         dragAxis = nil
-        withAnimation(Self.slide) { dragOffset = 0 }
+        settle.play(Self.slide) { dragOffset = 0 }
     }
 
     /// Where a swipe lands, and the bar's Previous / Next and the card's Previous clip / Next
@@ -220,7 +222,7 @@ struct NameClipsView: View {
     private func go(to target: Int) {
         guard clips.indices.contains(target) else { return }
         commitDraft()
-        withAnimation(Self.slide) {
+        settle.play(Self.slide) {
             index = target
             dragOffset = 0
         }

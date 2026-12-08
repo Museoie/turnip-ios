@@ -61,7 +61,7 @@ private struct FloatingTabBarClearance: ViewModifier {
 /// over everything.
 ///
 /// On iPhone Duo the pager stays inside the safe area beside the system's vertical bar, and the
-/// tab bar and Home's filter and settings controls move into that column (`VerticalBar`). A page
+/// tab bar, Home's filter, and the settings control move into that column (`VerticalBar`). A page
 /// `TabView` laid across a side inset scrolls each page to its center *inside* the inset — half
 /// the vertical bar's width short of the page — which opened the app stuck partway into a swipe.
 /// Every screen past the root lays its top controls down the column too: the camera and Home's
@@ -72,7 +72,7 @@ private struct FloatingTabBarClearance: ViewModifier {
 /// recording needs to hand its asset to the same gallery/navigation state a tapped tile would
 /// (`VideoLibraryViewModel.select(_:)`). Owns the Profile's navigation path too, since whether a
 /// Profile screen is pushed decides the pager's swipe and the bar's visibility here, and the
-/// Settings sheet, since the vertical bar's settings button opens it from outside Home.
+/// Settings sheet, shared by both root tabs and iPhone Duo's vertical bar.
 struct RootTabView: View {
     @StateObject private var viewModel = VideoLibraryViewModel()
     /// The camera's session, pose model and picked lens and format, kept for the launch while the
@@ -190,7 +190,11 @@ struct RootTabView: View {
     /// destinations cover the window and lay their own down it.
     private func pager(verticalBar: VerticalBar?) -> some View {
         TabView(selection: $selectedTab) {
-            ProfileView(library: .shared, vocabulary: .shared, path: $profilePath)
+            ProfileView(
+                library: .shared,
+                vocabulary: .shared,
+                path: $profilePath,
+                openSettings: { showsSettings = true })
                 .environment(\.verticalBarSlot, verticalBar == nil ? nil : profileScreenControls)
                 .background(PageSwipeLock(swipeEnabled: swipeEnabled))
                 .tag(MainTab.profile)
@@ -282,8 +286,8 @@ struct RootTabView: View {
 
 /// The root pages' controls in the vertical bar's column on iPhone Duo (`VerticalBar`), stacked the
 /// way the system stacks its own bar items there: the page's controls at the top, under the status
-/// bar, and the tab bar at the foot. Home's are the filter and settings controls its nav bar holds
-/// on any other iPhone; the Profile has none, so its column holds the tab bar alone.
+/// bar, and the tab bar at the foot. Home shows the filter above the settings gear; the Profile
+/// shows the gear alone.
 private struct VerticalBarControls: View {
     let selectedTab: MainTab
     @ObservedObject var viewModel: VideoLibraryViewModel
@@ -300,9 +304,8 @@ private struct VerticalBarControls: View {
             if selectedTab == .home {
                 GalleryFilterButton(viewModel: viewModel, placement: .verticalBar)
                     .transition(.opacity)
-                HomeSettingsButton(action: openSettings)
-                    .transition(.opacity)
             }
+            HomeSettingsButton(action: openSettings)
             Spacer(minLength: 0)
             FloatingTabBar(selectedTab: selectedTab, axis: .vertical, onSelect: onSelect)
         }
