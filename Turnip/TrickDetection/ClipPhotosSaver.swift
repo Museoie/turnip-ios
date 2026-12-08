@@ -77,8 +77,11 @@ struct ClipPhotosSaver: Sendable {
     /// either both land or neither does — `addToAlbum`'s fallback (see its doc comment) means
     /// the album it lands in isn't always the one `albumTitle` names, but membership in *some*
     /// album with that title is never separated from the asset's own creation.
+    ///
+    /// `creationDate` dates the asset in Photos: a draft's take, saved long after it was recorded,
+    /// sorts among the videos of its own time. `nil` leaves the date to Photos.
     @discardableResult
-    func saveVideo(at fileURL: URL, albumTitle: String? = nil) async throws -> String {
+    func saveVideo(at fileURL: URL, albumTitle: String? = nil, creationDate: Date? = nil) async throws -> String {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             throw ClipPhotosSaveError.missingInputFile(fileURL)
         }
@@ -99,9 +102,12 @@ struct ClipPhotosSaver: Sendable {
         var createdIdentifier: String?
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                guard let placeholder = PHAssetCreationRequest
-                    .creationRequestForAssetFromVideo(atFileURL: fileURL)?
-                    .placeholderForCreatedAsset else { return }
+                guard let request = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: fileURL),
+                      let placeholder = request.placeholderForCreatedAsset
+                else { return }
+                if let creationDate {
+                    request.creationDate = creationDate
+                }
                 createdIdentifier = placeholder.localIdentifier
                 guard let albumTitle else { return }
                 Self.addToAlbum(placeholder, titled: albumTitle)

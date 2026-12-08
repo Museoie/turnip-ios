@@ -222,53 +222,71 @@ struct RootTabView: View {
         }
     }
 
-    /// A recording finished: save it to Photos (reusing the same `ClipPhotosSaver` the
-    /// export flow already uses), then hand the resulting `PHAsset` to `viewModel.select`
-    /// — the call a tapped gallery tile makes, plus the clips the camera detected live —
-    /// and drop the camera so the user sees the pick land, Photos-app style.
+    /// A recording finished: keep it as a draft (`DraftStore`), out of Photos until Save Clips puts
+    /// it there, and open it the way a tapped tile opens its video, with the clips the camera
+    /// detected live; then drop the camera so the user sees it land, Photos-app style. The draft is
+    /// a file of the app's own from that moment, so a kill afterwards finds it in Home's Drafts row.
+    /// What the camera scored live goes into the draft's own pose archive, so Processing scores
+    /// only what live inference missed, today or on a reopen.
     ///
-    /// The temp file is only removed once it's safely in Photos — deleting it
-    /// unconditionally (e.g. in a `defer`) would destroy the user's only copy of the
-    /// footage if the save fails, such as when Photos access is denied.
-    ///
-    /// Saved with no album regardless of the Settings screen's "Save to an album" option: this
-    /// is the raw, unanalyzed take (it becomes Clip List's "original" tile, not one of the
-    /// derived clips), and the setting's own copy ("Save to an album" / a *saved clip*) means
-    /// the curated exports `ClipListViewModel.save()` produces, not the source recording.
+    /// Should no draft be possible, the take goes to Photos as it stops, so it is never lost.
     private func handleRecorded(_ recording: CameraRecording) {
         Task {
+            let draft: Draft
             do {
-                let identifier = try await ClipPhotosSaver().saveVideo(at: recording.fileURL)
-                // What the camera scored live is the take's pose from now on, so analyzing it again,
-                // today or later, reuses it (`VideoPoseArchive`): fingerprinted off the recording, the
-                // same bytes Photos now holds, which goes once that is done. Off the way to the clip
-                // list, so the take lands as soon as it is saved; the launch sweep takes a recording
-                // a session left behind.
-                let fileURL = recording.fileURL
-                if let livePose = recording.livePose {
-                    Task.detached(priority: .utility) {
-                        if let fingerprint = await VideoPoseArchive.Fingerprint.of(AVURLAsset(url: fileURL)) {
-                            VideoPoseArchive.shared.keep(livePose, for: identifier, fingerprint: fingerprint)
-                        }
-                        try? FileManager.default.removeItem(at: fileURL)
+                draft = try await viewModel.drafts.create(movingTakeAt: recording.fileURL)
+            } catch {
+                await saveToPhotos(recording)
+                return
+            }
+            if let livePose = recording.livePose {
+                viewModel.drafts.keepLivePose(livePose, for: draft)
+            }
+            // Instant, unlike `closeCamera()` and `slide(to:)`: `open` opens the expansion cover
+            // over Home in this same update, and a camera still sliding away, or a page still
+            // sliding in, underneath it would hand the cover's flight a moving backdrop.
+            showsCamera = false
+            selectedTab = .home
+            viewModel.open(draft, detectedClips: recording.detectedClips, partialPose: recording.partialPose)
+        }
+    }
+
+    /// Where a take goes when it can't be a draft: Photos, through the same `ClipPhotosSaver` Save
+    /// Clips uses, then on to `viewModel.select` as a tapped tile goes. The temp file is removed only
+    /// once it's safely in Photos: removed on a failed save, such as with Photos access denied, it
+    /// would take the user's only copy of the footage with it.
+    ///
+    /// Saved with no album whatever the Settings screen's "Save to an album" says: that names where
+    /// saved clips go, and this is the raw take.
+    private func saveToPhotos(_ recording: CameraRecording) async {
+        do {
+            let identifier = try await ClipPhotosSaver().saveVideo(at: recording.fileURL)
+            // What the camera scored live is the take's pose from now on, so analyzing it again,
+            // today or later, reuses it (`VideoPoseArchive`): fingerprinted off the recording, the
+            // same bytes Photos now holds, which goes once that is done. Off the way to the clip
+            // list, so the take lands as soon as it is saved; the launch sweep takes a recording
+            // a session left behind.
+            let fileURL = recording.fileURL
+            if let livePose = recording.livePose {
+                Task.detached(priority: .utility) {
+                    if let fingerprint = await VideoPoseArchive.Fingerprint.of(AVURLAsset(url: fileURL)) {
+                        VideoPoseArchive.shared.keep(livePose, for: identifier, fingerprint: fingerprint)
                     }
-                } else {
                     try? FileManager.default.removeItem(at: fileURL)
                 }
-                guard let asset = PHAsset.fetchAssets(
-                    withLocalIdentifiers: [identifier], options: nil
-                ).firstObject else { return }
-                // Instant, unlike `closeCamera()` and `slide(to:)`: `select` opens the expansion
-                // cover over Home in this same update, and a camera still sliding away, or a page
-                // still sliding in, underneath it would hand the cover's flight a moving backdrop.
-                showsCamera = false
-                selectedTab = .home
-                viewModel.select(
-                    asset, detectedClips: recording.detectedClips, partialPose: recording.partialPose)
-            } catch {
-                recordingSaveError = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
+            } else {
+                try? FileManager.default.removeItem(at: fileURL)
             }
+            guard let asset = PHAsset.fetchAssets(
+                withLocalIdentifiers: [identifier], options: nil
+            ).firstObject else { return }
+            showsCamera = false
+            selectedTab = .home
+            viewModel.select(
+                asset, detectedClips: recording.detectedClips, partialPose: recording.partialPose)
+        } catch {
+            recordingSaveError = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
         }
     }
 

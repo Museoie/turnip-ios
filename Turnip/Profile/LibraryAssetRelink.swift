@@ -119,29 +119,32 @@ struct LibraryAssetRelink: Equatable, Sendable {
     static func make(
         clips: [LibraryClip], sources: [LibrarySource], device: LibraryDevice?, lookup: LibraryAssetLookup
     ) -> LibraryAssetRelink {
+        // A discarded draft's take never reached Photos: its source names no video for any pass to
+        // find, and a video recorded at the same moment must not be matched to it.
+        let photosSources = sources.filter { !$0.assetID.hasPrefix(Draft.assetIdentifierPrefix) }
         var relink = LibraryAssetRelink()
-        let held = Array(Set(clips.map(\.exportAssetID) + sources.map(\.assetID)))
+        let held = Array(Set(clips.map(\.exportAssetID) + photosSources.map(\.assetID)))
         guard !held.isEmpty else { return relink }
         let present = lookup.existing(held)
         let missingClips = clips.filter { !present.contains($0.exportAssetID) }
-        let missingSources = sources.filter { !present.contains($0.assetID) }
+        let missingSources = photosSources.filter { !present.contains($0.assetID) }
         relink.relinkByCloudID(missingClips, missingSources, lookup: lookup)
         if let device {
             let wholeLibrary = lookup.canReadWholeLibrary()
             let legacySavedHere = device.legacySavedHere
-                ?? relink.decideLegacySavedHere(clips, sources, present: present, wholeLibrary: wholeLibrary)
+                ?? relink.decideLegacySavedHere(clips, photosSources, present: present, wholeLibrary: wholeLibrary)
             if device.legacySavedHere == nil { relink.legacySavedHere = legacySavedHere }
             if wholeLibrary {
                 let matcher = LegacyMatcher(
                     lookup: lookup,
                     claimed: present.union(relink.exports.values.map(\.after)).union(relink.sources.values),
                     sourceDurations: Dictionary(
-                        sources.map { ($0.assetID, $0.duration) }, uniquingKeysWith: { first, _ in first }))
+                        photosSources.map { ($0.assetID, $0.duration) }, uniquingKeysWith: { first, _ in first }))
                 relink.relinkSavedElsewhere(
                     missingClips, missingSources, device: device, legacySavedHere: legacySavedHere, matcher: matcher)
             }
         }
-        relink.addCloudIDs(clips, sources, present: present, lookup: lookup)
+        relink.addCloudIDs(clips, photosSources, present: present, lookup: lookup)
         return relink
     }
 

@@ -250,8 +250,8 @@ Built:
   under it ("Clip manually" alone on a camera take with no Processing screen under it).
 - **Selecting** is read off the title ("2 Selected") and each tile: a marked tile carries the
   selected trait, and every tile's hint becomes "Marks the clip for deleting". The bar's button
-  says how many clips it deletes ("Delete 2 Clips"), and the confirmation's button says it
-  again. The check circle drawn on a tile is hidden from the tree; the trait carries it.
+  says how many clips it deletes ("Delete 2 Clips") and deletes them with no confirmation in
+  between. The check circle drawn on a tile is hidden from the tree; the trait carries it.
 - Each tile's caption shows its names as chips on one line, the last cut short when they run out
   of room; they are hidden from the tree with the rest of the caption, since the tile's label
   reads every name in full.

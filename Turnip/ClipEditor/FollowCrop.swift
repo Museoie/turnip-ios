@@ -3,7 +3,7 @@ import Foundation
 
 /// A follow crop's framing at one moment: the source point at the marker's center, and the
 /// zoom and turn about it.
-struct FollowFraming: Hashable, Sendable {
+struct FollowFraming: Codable, Hashable, Sendable {
     /// In the displayed (upright) frame's pixels.
     var center: CGPoint
     /// Against the clip's crop rect filling the marker — `CropAdjustment.scale`'s meaning.
@@ -13,7 +13,7 @@ struct FollowFraming: Hashable, Sendable {
 
 /// One moment of a follow crop: the whole crop then — where the video sits under the marker,
 /// its zoom and its turn.
-struct FollowKeyframe: Hashable, Sendable {
+struct FollowKeyframe: Codable, Hashable, Sendable {
     /// Source time, in seconds.
     var time: TimeInterval
     /// The crop's center, in the displayed (upright) frame's pixels.
@@ -79,7 +79,7 @@ struct FollowKeyframe: Hashable, Sendable {
 /// a monotone cubic through all of them (`MonotoneCubic`), which eases out of the first keyframe
 /// and into the last and passes through the ones between without stopping; before the first and
 /// after the last the crop holds.
-struct FollowCrop: Hashable, Sendable {
+struct FollowCrop: Codable, Hashable, Sendable {
     /// In time order.
     var keyframes: [FollowKeyframe]
     /// Where the crop holds while there are no keyframes: after Reset follow, the frame's own

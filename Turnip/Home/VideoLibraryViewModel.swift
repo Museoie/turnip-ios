@@ -82,6 +82,13 @@ final class VideoLibraryViewModel: ObservableObject {
                 // for them (`deleteTemporaryExport` discriminates on the tmp/ prefix); exports
                 // are deleted the moment nothing references them anymore.
                 PhotoVideoResolver.deleteTemporaryExport(for: video.asset)
+                // A draft's take stays in the app's storage: it goes once the draft is finished.
+                if let draftID = video.draftID, !path.contains(where: { $0.draftID == draftID }) {
+                    drafts.close(draftID)
+                }
+            }
+            for video in path where !oldValue.contains(video) {
+                if let draftID = video.draftID { drafts.open(draftID) }
             }
         }
     }
@@ -107,9 +114,14 @@ final class VideoLibraryViewModel: ObservableObject {
     private var partialPoses: [(assetIdentifier: String, frames: PartialPoseFrames)] = []
 
     let thumbnails = ThumbnailLoader()
+    /// The camera's takes not in Photos, which open on the same cover a tapped tile does.
+    let drafts: DraftStore
 
     private let library: PHPhotoLibrary
     private let resolver: PhotoVideoResolver
+    /// Deletes the videos with these `PHAsset.localIdentifier`s from Photos, which asks first.
+    /// Injected so tests needn't reach Photos.
+    private let deleteVideos: @Sendable (_ assetIdentifiers: [String]) async throws -> Void
     private var fetchResult: PHFetchResult<PHAsset>?
     private var changeForwarder: PhotoLibraryChangeForwarder?
     private var resolveTask: Task<Void, Never>?
@@ -123,10 +135,16 @@ final class VideoLibraryViewModel: ObservableObject {
     init(
         library: PHPhotoLibrary = .shared(),
         resolver: PhotoVideoResolver = PhotoVideoResolver(),
-        authorization: PhotoLibraryAuthorization? = nil
+        authorization: PhotoLibraryAuthorization? = nil,
+        drafts: DraftStore? = nil,
+        deleteVideos: @escaping @Sendable (_ assetIdentifiers: [String]) async throws -> Void = {
+            try await PhotoAssetDeleter().delete(assetIdentifiers: $0)
+        }
     ) {
         self.library = library
         self.resolver = resolver
+        self.drafts = drafts ?? .shared
+        self.deleteVideos = deleteVideos
         self.authorization =
             authorization ?? PhotoLibraryAuthorization(PHPhotoLibrary.authorizationStatus(for: .readWrite))
     }
@@ -320,7 +338,9 @@ final class VideoLibraryViewModel: ObservableObject {
         thumbnails.replaceAssets(videos, invalidating: update.invalidatedIdentifiers)
     }
 
-    private func replaceVideos(with assets: [PHAsset]) {
+    /// The grid's videos, the thumbnail cache dropped with them. Internal so tests can load a grid
+    /// without a photo library.
+    func replaceVideos(with assets: [PHAsset]) {
         videos = assets
         thumbnails.reset()
     }
@@ -430,6 +450,84 @@ final class VideoLibraryViewModel: ObservableObject {
 
     func cancelSelection() {
         resolveTask?.cancel()
+    }
+
+    // MARK: - Drafts
+
+    /// Opens a take the camera just made a draft of, as `select(_:detectedClips:partialPose:)` opens
+    /// a tapped tile's video: on the clip list when live inference covered it, on Processing with
+    /// what it did score otherwise. Nothing to resolve: the take is a file of the app's own.
+    func open(_ draft: Draft, detectedClips: DetectedClips?, partialPose: PartialPoseFrames?) {
+        guard resolution == nil,
+              let video = selection(of: draft, detectedClips: detectedClips, partialPose: partialPose)
+        else { return }
+        errorMessage = nil
+        path.append(video)
+    }
+
+    /// Reopens a draft from Home's Drafts row where it was left: on the clip list with its clips and
+    /// the analysis they were cut from, or on Processing when it was never analyzed, where an
+    /// analysis reuses what is kept in the draft's own pose archive and "Clip it" picks its clips
+    /// back up. Holds the cover's resolving state while the analysis is read, as a tapped tile does
+    /// while it resolves.
+    func reopen(_ tapped: Draft) {
+        // The store's own, which may be a moment ahead of the row's.
+        let draft = drafts.draft(tapped.id) ?? tapped
+        guard resolution == nil else { return }
+        errorMessage = nil
+        resolution = Resolution(assetIdentifier: draft.assetIdentifier, downloadProgress: nil)
+        resolveTask = Task {
+            defer { resolution = nil }
+            var analysis: DraftAnalysis?
+            if draft.clips != nil {
+                analysis = await drafts.analysis(for: draft.id)
+            }
+            guard !Task.isCancelled,
+                  var video = selection(of: draft, detectedClips: analysis?.detection, partialPose: nil)
+            else { return }
+            if analysis != nil {
+                video.draftClips = draft.clips
+            }
+            path.append(video)
+        }
+    }
+
+    private func selection(
+        of draft: Draft, detectedClips: DetectedClips?, partialPose: PartialPoseFrames?
+    ) -> SelectedVideo? {
+        guard let url = drafts.videoURL(for: draft.id) else { return nil }
+        return SelectedVideo(
+            assetIdentifier: draft.assetIdentifier, asset: AVURLAsset(url: url), duration: draft.duration,
+            detectedClips: detectedClips, partialPose: detectedClips == nil ? partialPose : nil, draftID: draft.id)
+    }
+
+    /// Processing's trash (`VideoTrash`): deletes `video` from Photos, which asks first, and names
+    /// the video that takes its place, the next in the grid or the previous at its end. Both are
+    /// read before the delete: the library change that follows it takes the deleted video out of
+    /// the grid they are measured in. A decline keeps the video, and the screen on it.
+    func trash(_ video: SelectedVideo) async -> VideoTrashOutcome {
+        if let draftID = video.draftID {
+            // Not in Photos and not in the grid: the screen asked first, and leaves.
+            drafts.finish(draftID)
+            return .close
+        }
+        let identifier = video.assetIdentifier
+        let following = neighbor(of: identifier, offset: 1)
+        let preceding = following == nil ? neighbor(of: identifier, offset: -1) : nil
+        do {
+            try await deleteVideos([identifier])
+        } catch let error as PHPhotosError where error.code == .userCancelled {
+            return .kept
+        } catch {
+            return .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+        }
+        if let following {
+            return .slide(.next) { [weak self] in self?.browse(to: following) ?? false }
+        }
+        if let preceding {
+            return .slide(.previous) { [weak self] in self?.browse(to: preceding) ?? false }
+        }
+        return .close
     }
 
     /// Returns `false` without doing anything while another resolution is in flight.

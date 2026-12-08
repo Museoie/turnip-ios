@@ -104,8 +104,8 @@ final class ScreenshotTests: XCTestCase {
     }
 
     /// "Select" marks tiles rather than opening them, the back chevron and Save Clips stand down,
-    /// and the bar deletes the marked clips together once the dialog confirms; the grid then leaves
-    /// selecting with the unmarked clip alone.
+    /// and the bar deletes the marked clips together with no dialog in between; the grid then
+    /// leaves selecting with the unmarked clip alone.
     func testSelectDeletesTheMarkedClipsTogether() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-screenshotClipList"]
@@ -128,11 +128,6 @@ final class ScreenshotTests: XCTestCase {
         let delete = app.buttons["clip-list-delete"].firstMatch
         XCTAssertEqual(delete.label, "Delete 2 Clips")
         delete.tap()
-        let confirm = app.buttons
-            .matching(NSPredicate(format: "label == 'Delete 2 Clips' AND identifier != 'clip-list-delete'"))
-            .firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "deleting didn't ask first")
-        confirm.tap()
 
         XCTAssertTrue(app.navigationBars["Clips"].waitForExistence(timeout: 5), "the grid stayed selecting")
         XCTAssertTrue(waitUntil { !app.clipTile(2).exists }, "the marked clips are still on the grid")

@@ -84,7 +84,8 @@ Polyrepo chosen over monorepo because open-source contributors typically only wa
 
 - **Pose archive** (`VideoPoseArchive`): every pose the app scores of a video is kept on the
   device until the app is deleted — a Processing run's, in part when it is cancelled or fails
-  partway, and a camera take's live frames once the take is in Photos — one entry per
+  partway, and a camera take's live frames once the take is in Photos (a draft keeps them
+  beside the take until then, `DraftStore`) — one entry per
   `PHAsset.localIdentifier`, in `Application Support/VideoPoses/`, out of device backups.
   Analyzing a video again reads its entry back, before any frames the camera left on the
   video, and runs steps 1-3 only over what it misses (`PoseBackfill`), then keeps the merged

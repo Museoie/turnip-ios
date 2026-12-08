@@ -33,6 +33,12 @@ typealias ExportOneClip = @Sendable (
 /// code, so implementations must hop off the main actor internally for blocking work.
 typealias SaveOneClipToPhotos = @Sendable (_ fileURL: URL, _ albumTitle: String?) async throws -> String
 
+/// Saves a draft's take itself to Photos (`Draft.keepsOriginal`), dated when it was recorded, and
+/// returns the new asset's `PHAsset.localIdentifier`. Throws `ClipSaveError.photosSaveFailed`.
+///
+/// Concurrency contract: same as `ExportOneClip`.
+typealias SaveOriginalToPhotos = @Sendable (_ fileURL: URL, _ recordedAt: Date) async throws -> String
+
 /// Writes a save into the on-device clip library and returns the achievements it earned.
 /// `recordInClipLibrary` plugs in here.
 typealias RecordSavedClips = @MainActor (LibrarySave) -> [EarnedAchievement]
@@ -122,6 +128,25 @@ private func saveOneClipToPhotos(_ url: URL, albumTitle: String?) async throws -
     }
 }
 
+/// The production `SaveOriginalToPhotos`: never into Settings' album, which is for saved clips.
+private func saveOriginalToPhotos(_ url: URL, recordedAt: Date) async throws -> String {
+    do {
+        return try await ClipPhotosSaver().saveVideo(at: url, creationDate: recordedAt)
+    } catch {
+        throw ClipSaveError.photosSaveFailed(reason: error.localizedDescription)
+    }
+}
+
+/// A clip list over a draft (`Draft`): the store it writes the draft's state to as the list
+/// changes it, the draft as it was when the list opened, and the analysis the list's clips were
+/// just cut from, which the draft keeps, `nil` when the list reopens a draft whose analysis is
+/// already kept.
+struct ClipListDraft {
+    let store: DraftStore
+    let draft: Draft
+    var analysis: DraftAnalysis?
+}
+
 /// Backing store for Clip List (`ClipListView`) and the Name Clips it pushes (`NameClipsView`),
 /// which share one: the video's clips with their windows, framing and save state, and the names
 /// given them. `items[0]` stands for the source video itself: never one of the clips, its window
@@ -142,6 +167,11 @@ final class ClipListViewModel: ObservableObject {
     /// sheet is up (`readTorsoColors()`, `toggleShirtColorSource(_:)`), so the clips shown change
     /// only on that sheet and never under Name Clips.
     @Published private(set) var torsoColors: [UUID: TorsoColorReading] = [:]
+    /// The Original tile's choice, for a draft (`Draft.keepsOriginal`): whether Save Clips saves the
+    /// take itself to Photos too. Always false for a video already in Photos.
+    @Published private(set) var keepsOriginal: Bool
+    /// The Photos identifier a draft's take landed as, once a Save Clips with Keep on wrote it.
+    @Published private(set) var originalAssetID: String?
 
     /// The item fields a decoded thumbnail actually depends on. Tagging cache entries with
     /// this, rather than clearing the cache from every call site that can mutate an item,
@@ -183,6 +213,12 @@ final class ClipListViewModel: ObservableObject {
     /// The source video's `PHAsset.localIdentifier`: the clip library's source and the
     /// contribution's video id.
     private let assetIdentifier: String
+    /// The draft this list works on; `nil` for a video already in Photos.
+    private let draft: ClipListDraft?
+    /// The library source a draft's clips were first saved under (`Draft.sourceAssetID`), which
+    /// every later save of the take keeps.
+    private var lockedSourceAssetID: String?
+    private var draftWrites: AnyCancellable?
     private let loader: ClipThumbnailLoader
     /// One in-flight decode per id, tagged with the key it was started for — a caller
     /// only joins it when its own key still matches, so a request that arrives for a
@@ -191,6 +227,7 @@ final class ClipListViewModel: ObservableObject {
     private var inFlight: [UUID: (key: ThumbnailCacheKey, task: Task<CGImage?, Never>)] = [:]
     private let exportClip: ExportOneClip
     private let saveToPhotos: SaveOneClipToPhotos
+    private let saveOriginal: SaveOriginalToPhotos
     private let recordSaved: RecordSavedClips
     private let storePose: StoreSourcePose
     private let rankNames: RankClipNames
@@ -268,9 +305,11 @@ final class ClipListViewModel: ObservableObject {
         asset: AVAsset,
         assetIdentifier: String,
         duration: TimeInterval,
+        draft: ClipListDraft? = nil,
         loader: ClipThumbnailLoader = ClipThumbnailLoader(),
         exportClip: @escaping ExportOneClip = exportOneClip,
         saveToPhotos: @escaping SaveOneClipToPhotos = saveOneClipToPhotos,
+        saveOriginal: @escaping SaveOriginalToPhotos = { try await saveOriginalToPhotos($0, recordedAt: $1) },
         recordSaved: @escaping RecordSavedClips = { recordInClipLibrary($0) },
         storePose: @escaping StoreSourcePose = { await storeSourcePose($0, duration: $1) },
         rankNames: @escaping RankClipNames = {
@@ -294,9 +333,15 @@ final class ClipListViewModel: ObservableObject {
         self.windowEmbeddings = windowEmbeddings
         self.asset = asset
         self.assetIdentifier = assetIdentifier
+        self.draft = draft
+        keepsOriginal = draft?.draft.keepsOriginal ?? false
+        originalAssetID = draft?.draft.originalAssetID
+        lockedSourceAssetID = draft?.draft.sourceAssetID
+        exportAssetIDs = draft?.draft.exportAssetIDs ?? [:]
         self.loader = loader
         self.exportClip = exportClip
         self.saveToPhotos = saveToPhotos
+        self.saveOriginal = saveOriginal
         self.recordSaved = recordSaved
         self.storePose = storePose
         self.rankNames = rankNames
@@ -306,6 +351,7 @@ final class ClipListViewModel: ObservableObject {
         self.settingsProvider = settingsProvider
         self.announce = announce
         self.announceAfterScreenChange = announceAfterScreenChange
+        startWritingDraft()
     }
 
     /// Where `item` sits among the clips shown (`clipsToName`), 1-based, and how many there are —
@@ -616,6 +662,9 @@ final class ClipListViewModel: ObservableObject {
         guard !isSaving else { return false }
         isSaving = true
         defer { isSaving = false }
+        // A draft's take, when it is kept, goes to Photos before any clip: the clips name it as
+        // their source from the first.
+        guard await saveOriginalIfKept() else { return false }
 
         let directory = makeDirectory()
         sweepStaleExportDirectories(in: directory.deletingLastPathComponent(), excluding: directory)
@@ -638,6 +687,7 @@ final class ClipListViewModel: ObservableObject {
                     window: item.window, cropRect: item.cropRect, followCrop: await followCrop(for: item))
                 let fileURL = try await exportClip(spec, asset, directory) { _ in }
                 exportAssetIDs[item.id] = try await saveToPhotos(fileURL, albumTitle)
+                if draft != nil, lockedSourceAssetID == nil { lockedSourceAssetID = sourceAssetID }
                 markSaved(item.id)
             } catch {
                 // Numbered by card, not by run: a retry skips the clips already saved, and
@@ -655,6 +705,9 @@ final class ClipListViewModel: ObservableObject {
         guard failures.isEmpty else {
             saveFailureMessage = failures.joined(separator: "\n")
             return false
+        }
+        if let draft {
+            draft.store.finish(draft.draft.id)
         }
 
         if clipCount > 0 {
@@ -703,8 +756,8 @@ final class ClipListViewModel: ObservableObject {
             runs[poseID] = windowEmbeddings.first { $0.personID == owner }
         }
         return recordSaved(LibrarySave(
-            sourceAssetID: assetIdentifier, sourceDuration: sourceDuration, clips: saved,
-            dismissedWindows: dismissedWindows(), runs: runs))
+            sourceAssetID: sourceAssetID, sourceDuration: sourceDuration, clips: saved,
+            dismissedWindows: dismissedWindows(), runs: runs, sourceRecordedAt: draft?.draft.recordedAt))
     }
 
     /// The trashed proposals the library keeps: each on a person whose pose it stores, and none
@@ -716,11 +769,36 @@ final class ClipListViewModel: ObservableObject {
             .compactMap { trashed in
                 storedPoseIDs[trashed.personID].map {
                     DismissedWindow(
-                        sourceAssetID: assetIdentifier, poseID: $0, startFrame: trashed.frames.lowerBound,
+                        sourceAssetID: sourceAssetID, poseID: $0, startFrame: trashed.frames.lowerBound,
                         endFrame: trashed.frames.upperBound)
                 }
             }
             .sorted { ($0.poseID, $0.startFrame, $0.endFrame) < ($1.poseID, $1.startFrame, $1.endFrame) }
+    }
+
+    /// The clip library's source for this video's clips: the video's own identifier, or, for a
+    /// draft, the one its clips were first saved under, the kept original's Photos identifier or
+    /// the draft's own (`Draft.sourceAssetID`).
+    private var sourceAssetID: String { lockedSourceAssetID ?? originalAssetID ?? assetIdentifier }
+
+    /// Saves a draft's take to Photos when the Original tile is on Keep and it isn't there yet.
+    /// `false` when it failed, with `saveFailureMessage` set: nothing else is saved, so a retry
+    /// starts from the take again.
+    private func saveOriginalIfKept() async -> Bool {
+        guard let draft, savesOriginal,
+              let url = draft.store.videoURL(for: draft.draft.id)
+        else { return true }
+        do {
+            let identifier = try await saveOriginal(url, draft.draft.recordedAt)
+            originalAssetID = identifier
+            lockedSourceAssetID = identifier
+            writeDraft(items: items)
+            await draft.store.archivePose(of: draft.draft.id, asSavedVideo: identifier)
+            return true
+        } catch {
+            saveFailureMessage = ClipListAccessibility.originalSaveFailure(reason: Self.reason(for: error))
+            return false
+        }
     }
 
     /// Records that one clip's video is now in Photos. Resolved by id rather than
@@ -828,7 +906,7 @@ extension ClipListViewModel {
         let contributes = settingsProvider().contributesClips && hasPose
         return ContributionPlan(
             clips: contributes ? items.filter { !$0.isOriginal && $0.isSaved && !$0.names.isEmpty } : [],
-            videoID: VideoIdentity.videoID(forAssetIdentifier: assetIdentifier),
+            videoID: VideoIdentity.videoID(forAssetIdentifier: sourceAssetID),
             duration: loadedAssetDuration ?? items.first?.window.endTime ?? 0,
             poseFrames: poseFrames(forPerson:))
     }
@@ -956,5 +1034,54 @@ extension ClipListViewModel {
         guard account.credentials.hasConsented else { return .asksToContribute(plan) }
         if let source = plan.source { await outbox.enqueue(source) }
         return .finished
+    }
+}
+
+// MARK: - Drafts
+
+/// A clip list over a draft (`ClipListDraft`, `docs/UIUX.md` § "Drafts"): the Original tile's
+/// Keep/Discard, and the draft written as the list changes it.
+extension ClipListViewModel {
+    /// Whether the list works on a draft, and shows the Original tile.
+    var isDraft: Bool { draft != nil }
+
+    /// Whether Keep/Discard can still change: not once Save Clips has saved the original or any
+    /// clip, since that named the take's source in the clip library.
+    var canChangeKeepsOriginal: Bool {
+        isDraft && originalAssetID == nil && lockedSourceAssetID == nil
+    }
+
+    /// Whether Save Clips saves a draft's take too: the Original tile is on Keep and the take isn't
+    /// in Photos yet.
+    var savesOriginal: Bool { keepsOriginal && originalAssetID == nil }
+
+    /// The Original tile's tap.
+    func toggleKeepsOriginal() {
+        guard canChangeKeepsOriginal else { return }
+        keepsOriginal.toggle()
+        writeDraft(items: items)
+    }
+
+    /// Writes the draft as the list changes it, starting with the clips it opened on and the
+    /// analysis they were cut from, so a kill at any point reopens the draft as it was left.
+    private func startWritingDraft() {
+        guard let draft else { return }
+        if let analysis = draft.analysis {
+            draft.store.saveAnalysis(analysis, for: draft.draft.id)
+        }
+        writeDraft(items: items)
+        // `$items` publishes before the change lands, so the sink writes the value it is handed.
+        draftWrites = $items.dropFirst().sink { [weak self] items in self?.writeDraft(items: items) }
+    }
+
+    private func writeDraft(items: [ClipListItem]) {
+        guard let draft else { return }
+        draft.store.update(draft.draft.id) { stored in
+            stored.clips = items.filter { !$0.isOriginal }
+            stored.keepsOriginal = keepsOriginal
+            stored.originalAssetID = originalAssetID
+            stored.sourceAssetID = lockedSourceAssetID
+            stored.exportAssetIDs = exportAssetIDs
+        }
     }
 }

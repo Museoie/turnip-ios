@@ -414,9 +414,11 @@ struct NameClipsView: View {
         .background(.thinMaterial)
     }
 
-    /// What Save Clips commits to, read after its label: how many clips it writes.
+    /// What Save Clips commits to, read after its label: how many clips it writes, and a draft's
+    /// take when it saves that too.
     private var saveAccessibilityValue: String {
-        ClipListAccessibility.saveClipsValue(clipCount: viewModel.unsavedClipCount)
+        ClipListAccessibility.saveClipsValue(
+            clipCount: viewModel.unsavedClipCount, savesOriginal: viewModel.savesOriginal)
     }
 
     // MARK: - Save

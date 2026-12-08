@@ -36,7 +36,7 @@ enum ClipListAccessibility {
         String(localized: "named \(ListFormatter.localizedString(byJoining: names))")
     }
 
-    /// The selection's delete button, and the button that confirms it: "Delete 3 Clips".
+    /// The selection's delete button: "Delete 3 Clips".
     static func deleteClips(count: Int) -> String {
         count == 1 ? String(localized: "Delete 1 Clip") : String(localized: "Delete \(count) Clips")
     }
@@ -47,6 +47,36 @@ enum ClipListAccessibility {
         clipCount == 1
             ? String(localized: "Saves 1 clip to Photos")
             : String(localized: "Saves \(clipCount) clips to Photos")
+    }
+
+    /// Save Clips' value, Clip List's and Name Clips' alike: the clips it writes, then
+    /// `andOriginalValue` when it saves a draft's take too.
+    static func saveClipsValue(clipCount: Int, savesOriginal: Bool) -> String {
+        let clipsValue = saveClipsValue(clipCount: clipCount)
+        return savesOriginal ? clipsValue + " " + andOriginalValue : clipsValue
+    }
+
+    /// What a draft's Save Clips does with the take itself while the Original tile is on Keep, read
+    /// after `saveClipsValue`: "and the original video".
+    static var andOriginalValue: String { String(localized: "and the original video") }
+
+    /// A failed save of a draft's take, which stops the save before any clip.
+    static func originalSaveFailure(reason: String) -> String {
+        String(localized: "Original video: \(reason)")
+    }
+
+    /// The Original tile's label, value and hint: what it is, what Save Clips does with the take,
+    /// and what a tap changes. Once Save Clips has saved anything of the draft, the choice holds and
+    /// the tile has no hint.
+    static var originalLabel: String { String(localized: "Original video") }
+
+    static func originalValue(keeps: Bool, isSaved: Bool) -> String {
+        if isSaved { return String(localized: "Saved to Photos") }
+        return keeps ? String(localized: "Keep, saved to Photos with the clips") : String(localized: "Discard")
+    }
+
+    static func originalHint(keeps: Bool) -> String {
+        keeps ? String(localized: "Discards the original video") : String(localized: "Keeps the original video")
     }
 
     /// Spoken when Save Clips starts working, because the overlay that replaces the grid is a
