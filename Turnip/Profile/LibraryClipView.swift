@@ -25,6 +25,7 @@ struct LibraryClipView: View {
     /// The clip on screen, once a swipe or a delete has moved off `clipID`.
     @State private var currentID: UUID?
     @State private var dragOffset: CGFloat = 0
+    @State private var settle = BrowseSwipe.Settle()
     /// Which way the drag in progress went first, read for the rest of it: sideways pages, up
     /// brings up the names.
     @State private var dragAxis: Axis?
@@ -158,6 +159,7 @@ struct LibraryClipView: View {
                     }
                 }
             }
+            .animation(for: settle)
             .frame(width: proxy.size.width, height: proxy.size.height)
             .contentShape(Rectangle())
             // Beside the scrub bar's own drag on its track rather than over it, as on Processing:
@@ -250,7 +252,7 @@ struct LibraryClipView: View {
         guard clips.indices.contains(target) else { return }
         commitDraft()
         isTurningPage = true
-        withAnimation(Self.slide) {
+        settle.play(Self.slide) {
             currentID = clips[target].id
             dragOffset = 0
         }
@@ -262,7 +264,7 @@ struct LibraryClipView: View {
 
     private func springBack() {
         guard dragOffset != 0 else { return }
-        withAnimation(Self.slide) { dragOffset = 0 }
+        settle.play(Self.slide) { dragOffset = 0 }
     }
 
     private func showNames() {

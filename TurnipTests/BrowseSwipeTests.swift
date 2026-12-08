@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Turnip
 
@@ -147,5 +148,28 @@ extension BrowseSwipeTests {
                 translation: BrowseSwipe.commitDistance, predictedTranslation: 0,
                 hasPrevious: true, hasNext: true),
             .previous)
+    }
+}
+
+// MARK: - A settle is keyed on every release
+
+extension BrowseSwipeTests {
+    /// The paged view animates a settle only when the settle reads as changed, so two releases in
+    /// a row with the same slide must still differ, or the second one would cut.
+    func testEverySettleReadsAsAChangeEvenWithTheSameAnimation() {
+        var settle = BrowseSwipe.Settle()
+        let slide = Animation.easeInOut(duration: 0.3)
+        settle.play(slide) {}
+        let first = settle
+        settle.play(slide) {}
+        XCTAssertNotEqual(settle, first)
+        XCTAssertEqual(settle.animation, slide)
+    }
+
+    func testASettleRunsItsChange() {
+        var settle = BrowseSwipe.Settle()
+        var offset: CGFloat = 140
+        settle.play(.easeOut(duration: 0.2)) { offset = 0 }
+        XCTAssertEqual(offset, 0)
     }
 }
