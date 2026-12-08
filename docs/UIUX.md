@@ -1,5 +1,9 @@
 # Turnip — UI/UX Flow (v1 MVP)
 
+*Rev 44 · 2026-12-07 · The Profile's gallery opens grouped by date and by
+trick, each day's rows under its date; either grouping can be turned off from
+its menu (`PROFILE_DESIGN.md` §7).*
+
 *Rev 43 · 2026-12-07 · Settings (§1a) is reachable from the Profile tab as well
 as Home: the Profile's wordmark bar carries the same trailing settings gear
 (`ProfileNavigationBar`), and on iPhone Duo the gear stays at the top of the
@@ -413,7 +417,9 @@ with the same trailing settings gear; §1, §1a), so the two headers line up
 across the swipe, saying "Your Profile stays
 on this iPhone.", with "Needs a name" while any saved clip has no name, a
 carousel of achievement cards with "Show More" to every achievement, and the
-gallery's rows by trick, and by date when the user turns it on, filtered by Me / Someone else in a menu beside its heading. Screens pushed from it — Needs a name, a gallery row's clips, the Clip
+gallery's rows by date and by trick, either of which the user can turn off,
+filtered by Me / Someone else in a menu beside its heading. Screens pushed
+from it — Needs a name, a gallery row's clips, the Clip
 view — hide the pill and own the full screen like Processing/Name
 Clips/the editor do, and `PageSwipeLock` switches the pager off while one is
 open, for the same reason it does over Home: the pager would otherwise take
