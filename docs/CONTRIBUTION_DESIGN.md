@@ -7,7 +7,9 @@ clip library; uploads carry label provenance. Revised 2026-10-21: §7.2
 and §8 point to on-device personalization
 ([`PERSONALIZATION_DESIGN.md`](PERSONALIZATION_DESIGN.md)). Revised
 2026-11-05: the confirmation sheet asks once per account (§3.3), and every
-upload runs in the background from an outbox (§5.3).*
+upload runs in the background from an outbox (§5.3). Revised 2026-12-08:
+with the switch off, the first save that could contribute offers it once
+(§3.3).*
 
 **Scope.** This is a companion to `docs/DESIGN.md`, not a rewrite of it.
 `DESIGN.md` specifies the on-device pipeline (capture → pose → clip
@@ -55,6 +57,8 @@ sequences, never from video.
   account has agreed, with the clips and their names, the someone-else
   flag, the disclosure, and the pose-quality gate of §2.3 (warn over 30%
   gaps, refuse over 60%). After that a save goes straight to the outbox.
+  With the switch off, the first save that could contribute opens the
+  same sheet once to offer it (`ContributionInvitation`).
 - **The upload** (§5.1): register with the source key, PUT the gzipped TKP1
   blob with a `Content-MD5` header (the presigned URL signs only `host`, so
   the unsigned-safe checksum), re-register until the farm's
@@ -307,10 +311,25 @@ frames are part of the session pose.
   the Profile is planned to gain a **contribute toggle** ("Contribute
   this clip", persisted in the clip library, default off, disabled until
   the clip has a name). The Clip Editor gets none.
-- The **confirmation sheet** opens in two ways: by itself when the user
+- **The offer.** With the switch off, the first save whose clips could be
+  contributed — named, marked as the user, on a video with pose tracked well
+  enough to send (§2.3), by an account that hasn't agreed, from a build
+  with a farm, on a storefront where contributing is offered (§8) — opens
+  the confirmation sheet on "Help improve Turnip?" once the save has
+  finished: what contributing is for, what it would send, and that the
+  choice stays in Settings, with Continue and Not Now. Continue shows the
+  sheet's agreement as below, whose Confirm also turns the switch on; Not
+  Now at either step sends nothing and leaves it off. It is offered once
+  per install (`TurnipSettingsStore.hasBeenOfferedContributing`), and not
+  at all once the switch has been moved in Settings, so a declined offer
+  stays declined until the user turns the switch on there. A save whose
+  clips couldn't be contributed keeps the offer for one that could. The
+  offer says "improve", not "train", so the small trick-detection model
+  isn't read as a large language model trained on the user's clips.
+- The **confirmation sheet** opens in three ways: by itself when the user
   finishes Name Clips with the switch on, a named clip saved and no
   agreement yet — once the save has finished, so saving and contributing
-  stay separate steps — or, planned, from
+  stay separate steps — after the offer above, or, planned, from
   the Profile's **"Contribute named clips"**, a list of named clips not
   yet contributed, each chosen individually. The sheet lists the clips
   with their trick-name chips, the payload summary ("pose keypoints,
@@ -810,7 +829,8 @@ on-device personal layer with everything it learns from
 (`PERSONALIZATION_DESIGN.md` §7, §9).
 
 **Leaves only on explicit opt-in** (Settings' Contribute named clips
-switch, and the confirmation sheet's Confirm once per account, §3.3):
+switch, or the one save that offers it, and the confirmation sheet's
+Confirm once per account, §3.3):
 - `video_id` — opaque deterministic ID (§1)
 - the source's whole-session keypoint sequence, in pose format — stick
   figures, no face, no background. Coordinates are only divided by the

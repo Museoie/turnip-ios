@@ -100,8 +100,8 @@ inside the app's own `tmp/` container),
 `NSPrivacyAccessedAPICategorySystemBootTime` with approved reason `35F9.1`
 (elapsed time between in-app progress reports, measured via `systemUptime`),
 and `NSPrivacyAccessedAPICategoryUserDefaults` with approved reason `CA92.1`
-(`TurnipSettingsStore` persists the settings screen's four keys, readable only
-by the app itself). See the audit table below.
+(`TurnipSettingsStore` persists the settings screen's keys and whether
+contributing has been offered, readable only by the app itself). See the audit table below.
 
 Required-reason API audit. `ci_scripts/check-privacy-manifest.sh` enforces it
 on every pull request: it matches a table of API spellings — which lives in
@@ -115,7 +115,7 @@ Apple rejects undeclared usage, not an unused declaration.
 
 | API category | Used? | Evidence |
 |---|---|---|
-| UserDefaults | Yes — CA92.1 | `TurnipSettingsStore` reads four keys in `init` and writes through to `UserDefaults` on every published change; `TurnipSettingsStore.shared` takes the `.standard` suite. All four keys are app-local — no app group, no shared suite outside the screenshot and preview harnesses — which is what CA92.1 approves. |
+| UserDefaults | Yes — CA92.1 | `TurnipSettingsStore` reads its keys in `init` — the settings screen's, and whether contributing has been offered — and writes through to `UserDefaults` on every change; `TurnipSettingsStore.shared` takes the `.standard` suite. Every key is app-local — no app group, no shared suite outside the screenshot and preview harnesses — which is what CA92.1 approves. |
 | File timestamps | Yes — C617.1 | `PhotoVideoResolver.deleteOrphanedTemporaryExports` reads `.creationDateKey` via `resourceValues(forKeys:)` on files in the app's own `tmp/` container — in-container metadata reads, declared with approved reason C617.1. (`PHAsset.creationDate` is PhotoKit metadata on user-granted assets, not a file-timestamp API.) |
 | System boot time | Yes — 35F9.1 | `ProgressReportClock.shouldReport` (in `ProcessingPipeline.swift`) defaults its clock to `ProcessInfo.processInfo.systemUptime` to measure elapsed time between in-app progress reports; `LivePoseRecording` and `LivePoseFrameTap` read the same clock for inference timing and thermal accounting. All in-app elapsed-time measurement — declared with approved reason 35F9.1. |
 | Disk space | No | No volume-capacity resource keys and no `statfs` family call sites. The clip library is written without one. A free-space check before rendering a highlight or writing the library would change this row (see "The clip library and the Profile" below). |

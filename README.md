@@ -49,7 +49,8 @@ video in your Photos library — the first of the v1 screens in
 detected clips; a tile opens Name Clips on that clip: one clip at a time,
 where a tap opens `ClipEditor`, clips can be discarded or added, and each
 gets its trick names. "Save Clips", on the grid or on the last clip, saves
-the clips to Photos. With contributing switched on,
+the clips to Photos. The first save that could contribute offers to
+switch contributing on; with it on,
 a confirmation sheet asks once, then each save's named clips go to
 `turnip-farm` in the background
 ([`docs/CONTRIBUTION_DESIGN.md`](docs/CONTRIBUTION_DESIGN.md), not yet

@@ -5,57 +5,31 @@ import SwiftUI
 /// names; what is sent and what never is; the disclosure the farm requires; the 16-or-older
 /// confirmation; sign-in when there is no session; and Confirm, which covers these clips and every
 /// later save. Cancel sends nothing and agrees to nothing — the clips are already saved.
+///
+/// When it `invites`, the one save that offers contributing with Contribute named clips off
+/// (`ContributionInvitation`), it first asks "Help improve Turnip?". Continue goes on to the
+/// agreement, whose Confirm also turns the switch on (`ContributionOutbox.confirm`); Not Now there
+/// leaves the switch off, and no save asks again.
 struct ContributionSheet: View {
     let plan: ContributionPlan
     @ObservedObject var account: FarmAccount
+    let invites: Bool
     let thumbnail: (ClipListItem) async -> CGImage?
     let confirm: (SourceContribution) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var signInFailure: String?
     @State private var confirmsAge = false
+    /// Whether Continue has taken the invitation on to the agreement.
+    @State private var hasContinued = false
+
+    private var isInviting: Bool { invites && !hasContinued }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(plan.clips, id: \.item.id) { entry in
-                        ContributionClipRow(item: entry.item, status: entry.status, thumbnail: thumbnail)
-                    }
-                } footer: {
-                    qualityNote
-                }
-                Section("What's sent") {
-                    Text(ContributionDisclosure.payload)
-                    Text(ContributionDisclosure.newNames)
-                        .accessibilityIdentifier("contribution-new-names")
-                    Text(ContributionDisclosure.ongoing)
-                        .accessibilityIdentifier("contribution-ongoing")
-                    Text(ContributionDisclosure.linkWindow)
-                    Text(ContributionDisclosure.deletionReach)
-                    Label {
-                        Text(ContributionDisclosure.consent)
-                    } icon: {
-                        Image(systemName: "person").foregroundStyle(.secondary)
-                    }
-                    .accessibilityIdentifier("contribution-consent")
-                }
-                .font(.footnote)
-                Section {
-                    Toggle(ContributionDisclosure.ageConfirmation, isOn: $confirmsAge)
-                        .accessibilityIdentifier("contribution-age")
-                } footer: {
-                    Text(ContributionDisclosure.ageRequirement)
-                }
-                if !account.isSignedIn {
-                    Section {
-                        FarmSignInButton(account: account, failureMessage: $signInFailure)
-                            .accessibilityIdentifier("contribution-sign-in")
-                    } footer: {
-                        Text("Contributing needs a Turnip account. Nothing else in the app does.")
-                    }
-                }
+            Group {
+                if isInviting { invitation } else { agreement }
             }
-            .navigationTitle("Contribute Clips")
+            .navigationTitle(isInviting ? Text(verbatim: "") : Text("Contribute Clips"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -64,17 +38,96 @@ struct ContributionSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                PrimaryActionBar(
-                    "Agree and Contribute",
-                    isEnabled: Self.canConfirm(isSignedIn: account.isSignedIn, plan: plan, confirmsAge: confirmsAge)
-                ) {
-                    guard confirmsAge, let source = plan.source else { return }
-                    confirm(source)
-                    dismiss()
+                if isInviting {
+                    PrimaryActionBar("Continue") { hasContinued = true }
+                        .accessibilityIdentifier("contribution-continue")
+                } else {
+                    PrimaryActionBar(
+                        "Agree and Contribute",
+                        isEnabled: Self.canConfirm(isSignedIn: account.isSignedIn, plan: plan, confirmsAge: confirmsAge)
+                    ) {
+                        guard confirmsAge, let source = plan.source else { return }
+                        confirm(source)
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("contribution-confirm")
                 }
-                .accessibilityIdentifier("contribution-confirm")
             }
             .errorAlert("Couldn't sign in", message: $signInFailure)
+        }
+    }
+
+    /// The offer, before anything is agreed: what contributing is for, what it would send, and
+    /// that the choice stays in Settings.
+    private var invitation: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Image(systemName: "chart.line.uptrend.xyaxis")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Help improve Turnip?")
+                    .font(.title2.weight(.bold))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("contribution-invitation")
+                Text("""
+                    Your named clips can help improve Turnip's trick detection. Only pose keypoints, \
+                    each clip's start and end, and its trick names would be sent. Your video never \
+                    leaves this iPhone.
+                    """)
+                Text("""
+                    Next, you'll see what's sent and can agree to it. Nothing is sent unless you do, \
+                    and you can turn Contribute named clips on or off in Settings at any time.
+                    """)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 32)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var agreement: some View {
+        List {
+            Section {
+                ForEach(plan.clips, id: \.item.id) { entry in
+                    ContributionClipRow(item: entry.item, status: entry.status, thumbnail: thumbnail)
+                }
+            } footer: {
+                qualityNote
+            }
+            Section("What's sent") {
+                Text(ContributionDisclosure.payload)
+                Text(ContributionDisclosure.newNames)
+                    .accessibilityIdentifier("contribution-new-names")
+                Text(ContributionDisclosure.ongoing)
+                    .accessibilityIdentifier("contribution-ongoing")
+                Text(ContributionDisclosure.linkWindow)
+                Text(ContributionDisclosure.deletionReach)
+                Label {
+                    Text(ContributionDisclosure.consent)
+                } icon: {
+                    Image(systemName: "person").foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("contribution-consent")
+            }
+            .font(.footnote)
+            Section {
+                Toggle(ContributionDisclosure.ageConfirmation, isOn: $confirmsAge)
+                    .accessibilityIdentifier("contribution-age")
+            } footer: {
+                Text(ContributionDisclosure.ageRequirement)
+            }
+            if !account.isSignedIn {
+                Section {
+                    FarmSignInButton(account: account, failureMessage: $signInFailure)
+                        .accessibilityIdentifier("contribution-sign-in")
+                } footer: {
+                    Text("Contributing needs a Turnip account. Nothing else in the app does.")
+                }
+            }
         }
     }
 
