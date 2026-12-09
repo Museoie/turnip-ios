@@ -7,8 +7,9 @@ that names areas most open to new contributors.
 
 ## Development environment
 
-- **Xcode 26.3** — the version both CI pipelines build and test against,
-  and the only one verified. Xcode 15 is the nominal minimum, but nothing
+- **Xcode 27.2** — the version both CI pipelines build and test against,
+  and the only one verified. iPhone Duo's layouts around the status UI
+  need Xcode 27.1 or later: an older Xcode builds the app without them. Xcode 15 is the nominal minimum, but nothing
   checks it: XcodeGen's emitted project format tracks its own release
   rather than the selected Xcode, so an older Xcode may fail to open the
   generated project. If that happens on a version at or above 15, it's
@@ -240,7 +241,8 @@ xcodebuild test -workspace Turnip.xcworkspace -scheme Turnip \
 or Cmd+U in Xcode with the `Turnip` scheme selected.
 
 `ci_scripts/resolve-simulator.sh` picks an available iPhone device from
-the newest installed iOS runtime, and is the same script CI runs before
+the newest installed iOS runtime, passing over a runtime made for one
+device, such as iPhone Duo's, and is the same script CI runs before
 its own test step — so the destination is resolved by one rule instead of
 a device name here that can drift from the one CI uses. Run outside CI it
 prints the device it chose and then the UDID on its own line, hence the

@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: macos-26
+    # GitHub's Xcode 27 image, the only one with Xcode 27. The macos-26 image
+    # stops at Xcode 26.
+    runs-on: xcode-27
     env:
       BUNDLE_PATH: vendor/bundle
 
@@ -100,23 +102,26 @@ jobs:
       # caching it makes small-diff pushes rebuild incrementally instead of
       # from scratch. The key pins the exact tree for re-runs; restore-keys
       # falls back to the newest cache and xcodebuild's own fingerprinting
-      # rebuilds only what changed.
+      # rebuilds only what changed. The Xcode version is in the key because
+      # another Xcode's build products are no use to this one.
       - name: Cache DerivedData
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/derived-data
-          key: derived-data-${{ runner.os }}-${{ hashFiles('Turnip/**/*.swift', 'TurnipUITests/**/*.swift', 'project.yml', 'Podfile.lock') }}
+          key: derived-data-${{ runner.os }}-xcode-27.2-${{ hashFiles('Turnip/**/*.swift', 'TurnipUITests/**/*.swift', 'project.yml', 'Podfile.lock') }}
           restore-keys: |
-            derived-data-${{ runner.os }}-
+            derived-data-${{ runner.os }}-xcode-27.2-
 
       # Matches the Xcode version CONTRIBUTING.md documents as the dev
       # baseline. XcodeGen's emitted project format tracks its own release,
       # not the selected Xcode, so this must stay new enough to open it —
-      # see https://github.com/yonaskolb/XcodeGen/issues/1578. 26.3 is the
+      # see https://github.com/yonaskolb/XcodeGen/issues/1578. 27.2 is the
       # only version exercised here; README.md and CONTRIBUTING.md name it as
-      # the verified one and mark the older minimum as untested.
-      - name: Select Xcode 26.3
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+      # the verified one and mark the older minimum as untested. iPhone Duo's
+      # status UI is read through an API only the iOS 27.1 SDK and later
+      # declare, so a build with an older Xcode leaves that layout out.
+      - name: Select Xcode 27.2
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app
 
       # Homebrew only bottles the latest formula version, and its default
       # `pod` (via `brew install cocoapods`) drifts independently of
