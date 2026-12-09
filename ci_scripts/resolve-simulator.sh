@@ -24,7 +24,7 @@ json=$(xcrun simctl list devices available --json) || json='{}'
 # check below reports. Without it, `set -e` would abort the script here and
 # the loud infrastructure-failure message would never print.
 resolved=$(printf '%s' "$json" | python3 -c '
-import json, sys
+import json, re, sys
 
 data = json.loads(sys.stdin.read())
 devices = data.get("devices", {})
@@ -33,12 +33,17 @@ devices = data.get("devices", {})
 # as a plain string ("9" > "1"), so sorting the raw keys could pick the wrong
 # newest runtime. Parse the numeric components out of
 # com.apple.CoreSimulator.SimRuntime.iOS-<major>-<minor> instead.
+#
+# Only runtimes named by version alone count. A runtime made for one device
+# names it after the version, as iOS-27-2-iPhone19-4 does for iPhone Duo, so
+# its name has no version tuple to parse, and the tests belong on an ordinary
+# iPhone anyway.
 def runtime_version(runtime):
-    version = runtime.rsplit("iOS-", 1)[1]
-    return tuple(map(int, version.split("-")))
+    match = re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-(\d+(?:-\d+)*)", runtime)
+    return tuple(map(int, match.group(1).split("-"))) if match else None
 
 runtimes = sorted(
-    (r for r in devices if r.startswith("com.apple.CoreSimulator.SimRuntime.iOS-")),
+    (r for r in devices if runtime_version(r) is not None),
     key=runtime_version,
     reverse=True,
 )

@@ -102,7 +102,7 @@ dev setup.
   device and the simulator run the same code path. Neural Engine
   delegation is a possible future option, not a requirement; see
   [`docs/DESIGN.md`](docs/DESIGN.md)
-- Xcode 26.3 for building from source — the version CI verifies. Xcode 15
+- Xcode 27.2 for building from source — the version CI verifies. Xcode 15
   is the nominal minimum but is not covered by CI; see
   [`CONTRIBUTING.md`](CONTRIBUTING.md)
 

@@ -88,9 +88,9 @@ extension GeometryProxy {
     /// The regions the system reserves over this view for what covers it, the status UI and a
     /// camera cutout among them, in the view's own coordinate space. None before iOS 27.1, which
     /// has neither the vertical bar nor the corner block, and none in a build with an SDK that
-    /// predates the call: the build runs beside both and never sees them (`VerticalBar`). The
-    /// call is declared from the iOS 27.1 SDK on, so it's compiled in only where SwiftUICore's
-    /// module version is at least the iOS 27.2 SDK's 8.1.
+    /// predates the call, which can't ask and so lays out as on any other iPhone. The call is
+    /// declared from the iOS 27.1 SDK on, so it's compiled in only where SwiftUICore's module
+    /// version is at least the iOS 27.2 SDK's 8.1.
     fileprivate var occlusionFrames: [CGRect] {
         #if canImport(SwiftUICore, _version: 8.1)
         if #available(iOS 27.1, *) {
