@@ -19,7 +19,7 @@ settings:
     # takes builds of a version above the last one approved, so this moves past
     # each release before the next archive can upload. Xcode Cloud sets the
     # build number (CFBundleVersion) itself.
-    MARKETING_VERSION: "1.1"
+    MARKETING_VERSION: "1.2"
     CURRENT_PROJECT_VERSION: 1
 
 targets:
