@@ -23,17 +23,16 @@ struct VerticalBar: Equatable {
     /// keeps clear of a camera is a few points; the bar's is 84.
     static let minimumWidth: CGFloat = 44
 
-    /// The least distance from the top of the column to the first control laid out in it. The
-    /// status bar's location, time and connection glyphs end about 166 pt down the column on the
-    /// outer display.
-    static let statusBarFloor: CGFloat = 172
+    /// The gap between the status UI's reserved region and the first control under it: about what
+    /// the system leaves above its own bar items in the column.
+    static let statusBarSpacing: CGFloat = 16
     /// How much further down the column a screen that runs the camera starts its controls. While
     /// the camera is on, the system puts its camera-in-use indicator, a capsule with a green dot,
     /// at the head of the column, above the time, and the status bar's glyphs move down under it:
     /// on a device the time and connection glyphs sat 25 pt lower on the camera than on the clip
-    /// editor, and the camera's first control, placed at `controlsTop` like every screen's,
-    /// overlapped them. The scene's status bar frame left that out (the controls sat at the
-    /// floor), so the room is kept here, with a few points to spare.
+    /// editor. The simulator has no camera to show the indicator, so whether the status UI's
+    /// reserved region grows to take it in is unmeasured; the room is kept here on top of the
+    /// region either way, with a few points to spare.
     static let cameraIndicatorClearance: CGFloat = 32
 
     init(edge: HorizontalEdge, width: CGFloat) {
@@ -55,39 +54,98 @@ struct VerticalBar: Equatable {
         }
     }
 
-    /// The deepest a reported status bar may reach, as a share of the window's height, and still be
-    /// read as the top of the column rather than the whole of it.
-    static let statusBarMaximumShare: CGFloat = 1.0 / 3.0
+    /// The furthest down a column its controls start, as a share of its height. The status UI
+    /// takes 174 pt of the outer display's 678 pt column, and more while it shows more. Regions
+    /// reaching past this read as covering the column rather than heading it, so the controls
+    /// stop here, still on screen and clear of the tab bar at the column's foot.
+    static let controlsTopMaximumShare: CGFloat = 1.0 / 2.0
 
-    /// How far down the column its controls start: under the status bar at the top of it, as the
-    /// system lays its own bar items out. Read from the scene, since SwiftUI reports no status bar
-    /// frame. `statusBarFloor` until a window exists.
-    @MainActor static var controlsTop: CGFloat {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
-        let window = scene?.windows.first(where: \.isKeyWindow) ?? scene?.windows.first
-        return controlsTop(
-            statusBar: scene?.statusBarManager?.statusBarFrame, windowHeight: window?.bounds.height ?? 0)
+    /// How far down a column `columnSize` big its controls start: `statusBarSpacing` under the
+    /// active occlusions that reach down from its top, given in the column's own coordinate space,
+    /// and never past `controlsTopMaximumShare` of it. That is the status UI — whose region can be
+    /// taller while it shows more, such as Maps' directions — and the outer display's camera cutout
+    /// inside it. A region starting further down than the spacing under the ones above it leaves
+    /// the controls room above it, so it's no part of the top.
+    static func controlsTop(below occlusions: [CGRect], columnSize: CGSize) -> CGFloat {
+        let crossing = occlusions
+            .filter { !$0.isEmpty && $0.minX < columnSize.width && $0.maxX > 0 }
+            .sorted { $0.minY < $1.minY }
+        var covered: CGFloat = 0
+        for region in crossing where region.minY < covered + statusBarSpacing {
+            covered = max(covered, region.maxY)
+        }
+        return min(covered + statusBarSpacing, columnSize.height * controlsTopMaximumShare)
     }
 
-    /// Where the column's controls start, given the status bar frame the scene reports and the
-    /// window's height. What the scene reports for a status bar standing in the column isn't
-    /// documented, so the frame is trusted only where it reads as the top of the column: it can push
-    /// the controls below `statusBarFloor`, and never further than `statusBarMaximumShare` of the
-    /// window down. A frame reaching deeper — one spanning the whole column — would put them off
-    /// the bottom of the screen, so it's ignored and the floor stands.
-    static func controlsTop(statusBar: CGRect?, windowHeight: CGFloat) -> CGFloat {
-        guard let statusBar, !statusBar.isEmpty,
-              statusBar.maxY <= windowHeight * statusBarMaximumShare
-        else { return statusBarFloor }
-        return max(statusBar.maxY, statusBarFloor)
+    /// `controlsTop(below:columnSize:)` for the column `column` measures, from the regions the
+    /// system reserves over it. Nothing is reserved before iOS 27.1, which has no vertical bar
+    /// either.
+    static func controlsTop(in column: GeometryProxy) -> CGFloat {
+        var occlusions: [CGRect] = []
+        if #available(iOS 27.1, *) {
+            occlusions = column.reservedRegions(kind: .occlusion).map(\.frame)
+        }
+        return controlsTop(below: occlusions, columnSize: column.size)
     }
 }
 
-/// Whether the root pages' tab bar and Home's own controls sit in the vertical bar beside the
-/// pager (`VerticalBar`) rather than on the page: a page reads it to leave out the controls the
-/// column now holds, and the room it would keep clear for the floating tab bar.
+/// iPhone Duo's inner display held upright: no vertical bar, and the status UI a block in the top
+/// trailing corner that reaches down to the top of the safe area, beside the root pages' nav bar
+/// items rather than above them (669 by 951 pt in the iOS 27.2 simulator, a 144 by 82 pt block
+/// over an 82 pt top inset). Every other iPhone reports its status bar as a strip spanning the
+/// window above the safe area: 402 by 54 pt over a 62 pt inset on an iPhone 18 Pro.
+///
+/// In the iOS 27.2 simulator, the bars in the pager lay their trailing items under the block: a
+/// page's bar laid out off screen, as the pager lays out the page beside the current one, or laid
+/// out before the display turned upright, keeps them there, and so does a screen pushed onto the
+/// Profile's stack. The bars of screens presented over the window lay theirs clear of it. So in
+/// this shape `RootTabView` lays the root pages' top controls out itself, outside the pager, and
+/// the pages leave theirs out (`rootTopControlsOutsidePages`); the Profile's pushed screens put
+/// their trailing items in a row of their own under the bar (`statusCornerRow`).
+struct StatusCorner: Equatable {
+    /// How far the block reaches in from the window's trailing edge.
+    let width: CGFloat
+
+    /// The widest share of the window read as the block. A region wider than this leaves the
+    /// row no room beside it, so the pages keep their bars' own items.
+    static let maximumShare: CGFloat = 1.0 / 2.0
+
+    /// The block among the active occlusions given in the window's coordinate space, or nil
+    /// without one: a region touching the top and trailing edges, no wider than `maximumShare` of
+    /// the window, and reaching down to `safeAreaTop`.
+    init?(occlusions: [CGRect], windowSize: CGSize, safeAreaTop: CGFloat) {
+        let tolerance: CGFloat = 0.5
+        let blocks = occlusions.filter {
+            !$0.isEmpty && $0.minY <= tolerance && $0.maxX >= windowSize.width - tolerance
+                && $0.width <= windowSize.width * Self.maximumShare && $0.maxY >= safeAreaTop - tolerance
+        }
+        guard let leadingEdge = blocks.map(\.minX).min() else { return nil }
+        width = windowSize.width - leadingEdge
+    }
+
+    /// `init(occlusions:windowSize:safeAreaTop:)` for the window `window` measures, which has to
+    /// span the whole window: a view inside the safe area doesn't reach the block, and the
+    /// system reports only the regions over a view.
+    init?(in window: GeometryProxy, safeAreaTop: CGFloat) {
+        guard #available(iOS 27.1, *) else { return nil }
+        self.init(
+            occlusions: window.reservedRegions(kind: .occlusion).map(\.frame),
+            windowSize: window.size,
+            safeAreaTop: safeAreaTop)
+    }
+}
+
+/// Whether the root pages' tab bar sits in the vertical bar beside the pager (`VerticalBar`) rather
+/// than over the page: a page reads it to leave out the room it would keep clear for the floating
+/// tab bar.
 private struct RootControlsInVerticalBarKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+/// Whether `RootTabView` draws the root pages' top controls, Home's filter and the settings gear,
+/// itself, outside the pager: down the vertical bar (`VerticalBar`), or beside the status UI's
+/// corner block (`StatusCorner`). A page reads it to leave its own out.
+private struct RootTopControlsOutsidePagesKey: EnvironmentKey {
     static let defaultValue = false
 }
 
@@ -95,6 +153,11 @@ extension EnvironmentValues {
     var rootControlsInVerticalBar: Bool {
         get { self[RootControlsInVerticalBarKey.self] }
         set { self[RootControlsInVerticalBarKey.self] = newValue }
+    }
+
+    var rootTopControlsOutsidePages: Bool {
+        get { self[RootTopControlsOutsidePagesKey.self] }
+        set { self[RootTopControlsOutsidePagesKey.self] = newValue }
     }
 }
 
@@ -106,21 +169,10 @@ private struct VerticalBarKey: EnvironmentKey {
     static var defaultValue: VerticalBar? { nil }
 }
 
-/// Where a screen pushed from the Profile hands its top controls on iPhone Duo
-/// (`VerticalBarSlot`); nil anywhere else.
-private struct VerticalBarSlotKey: EnvironmentKey {
-    static var defaultValue: VerticalBarSlot? { nil }
-}
-
 extension EnvironmentValues {
     var verticalBar: VerticalBar? {
         get { self[VerticalBarKey.self] }
         set { self[VerticalBarKey.self] = newValue }
-    }
-
-    var verticalBarSlot: VerticalBarSlot? {
-        get { self[VerticalBarSlotKey.self] }
-        set { self[VerticalBarSlotKey.self] = newValue }
     }
 }
 
@@ -131,18 +183,23 @@ extension EnvironmentValues {
 /// touches.
 struct VerticalBarColumn<Content: View>: View {
     let bar: VerticalBar
-    /// Room kept under `VerticalBar.controlsTop` before the first control: the camera's
+    /// Room kept under `VerticalBar.controlsTop(in:)` before the first control: the camera's
     /// `VerticalBar.cameraIndicatorClearance`, none elsewhere.
     var extraTop: CGFloat = 0
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         let side: Edge.Set = bar.edge == .leading ? .leading : .trailing
-        VStack(spacing: 12) {
-            content()
+        // Measures the column itself, which reaches the top of the window, for the status UI's
+        // region over it.
+        GeometryReader { column in
+            VStack(spacing: 12) {
+                content()
+            }
+            .frame(width: column.size.width)
+            .padding(.top, VerticalBar.controlsTop(in: column) + extraTop)
         }
         .frame(width: bar.width)
-        .padding(.top, VerticalBar.controlsTop + extraTop)
         .frame(
             maxWidth: .infinity, maxHeight: .infinity,
             alignment: bar.edge == .leading ? .topLeading : .topTrailing)
@@ -181,7 +238,56 @@ final class VerticalBarSlot: ObservableObject {
     }
 }
 
+/// iPhone Duo's shape as the screens the Profile pushes read it, written by `RootTabView`: the
+/// vertical bar (`VerticalBar`) and the status UI's corner block (`StatusCorner`), each nil outside
+/// its shape, and the slot they hand their top controls to for the bar's column. Handed to each
+/// screen as an object rather than as environment values: in the iOS 27.2 simulator a screen
+/// pushed onto the Profile's stack reads those values on its first render only, and the keys'
+/// defaults on every render after, so one pushed folded drew its own bar items with no column.
+@MainActor
+final class ProfileScreenShape: ObservableObject {
+    struct Value: Equatable {
+        var verticalBar: VerticalBar?
+        var statusCorner: StatusCorner?
+    }
+
+    @Published private(set) var value = Value()
+    /// Where the screen hands its top controls, which `RootTabView` lays down the vertical bar
+    /// while there is one.
+    let controls = VerticalBarSlot()
+
+    var verticalBar: VerticalBar? { value.verticalBar }
+    var statusCorner: StatusCorner? { value.statusCorner }
+
+    /// The shape changed, or the window was first measured.
+    func update(_ newValue: Value) {
+        guard newValue != value else { return }
+        value = newValue
+    }
+}
+
 extension View {
+    /// With the status UI's corner block (`corner` set), a pushed screen's trailing bar items in a
+    /// row of the screen's own, directly under the bar and at its trailing edge, where a bar-less
+    /// screen's row sits in that shape: the bar would lay them under the block (`StatusCorner`).
+    /// Under the bar, not level with its title: the title is centered, so beside it there's room
+    /// for one control short of the block, not two. Nothing without the block, where the items
+    /// stay in the bar.
+    func statusCornerRow<Controls: View>(
+        _ corner: StatusCorner?, @ViewBuilder controls: () -> Controls
+    ) -> some View {
+        let built = controls()
+        return safeAreaInset(edge: .top, spacing: 0) {
+            if corner != nil {
+                HStack(spacing: 12) {
+                    Spacer(minLength: 0)
+                    built
+                }
+                .screenHeaderItemPlacement(hangsFromStatusBar: false)
+            }
+        }
+    }
+
     /// Hands this view iPhone Duo's vertical bar as `\.verticalBar`, read from the safe area around
     /// it, for a view whose own frame reaches past the safe area, as the expansion containers' do:
     /// a `GeometryReader` inside one reports no inset on a side it reaches past, so a bar read there
@@ -210,40 +316,37 @@ extension View {
         }
     }
 
-    /// On iPhone Duo, hands a screen the Profile pushed's top controls to `RootTabView` to lay down
-    /// the vertical bar (`VerticalBarSlot`, through `\.verticalBarSlot`); nothing anywhere else.
-    /// The controls are handed over as built, so `refreshingOn` is everything they show, and they
-    /// are built from it: a change hands them over again, built from the new value. They're never
-    /// built from the screen's own state, which an `onChange` action can see from an earlier render.
+    /// Hands a screen the Profile pushed's top controls to `slot` (`ProfileScreenShape.controls`),
+    /// which `RootTabView` lays down iPhone Duo's vertical bar while there is one. Handed over in
+    /// every shape, so the bar arriving while the screen is up finds them there. The controls are
+    /// handed over as built, so `refreshingOn` is everything they show, and they are built from it:
+    /// a change hands them over again, built from the new value. They're never built from the
+    /// screen's own state, which an `onChange` action can see from an earlier render.
     func verticalBarSlotControls<Key: Equatable, Controls: View>(
-        refreshingOn key: Key, @ViewBuilder _ controls: @escaping (Key) -> Controls
+        in slot: VerticalBarSlot, refreshingOn key: Key, @ViewBuilder _ controls: @escaping (Key) -> Controls
     ) -> some View {
-        modifier(VerticalBarSlotControls(key: key, controls: controls))
+        modifier(VerticalBarSlotControls(slot: slot, key: key, controls: controls))
     }
 
-    /// `verticalBarSlotControls(refreshingOn:_:)` for controls that show nothing that changes.
+    /// `verticalBarSlotControls(in:refreshingOn:_:)` for controls that show nothing that changes.
     func verticalBarSlotControls<Controls: View>(
-        @ViewBuilder _ controls: @escaping () -> Controls
+        in slot: VerticalBarSlot, @ViewBuilder _ controls: @escaping () -> Controls
     ) -> some View {
-        verticalBarSlotControls(refreshingOn: true) { _ in controls() }
+        verticalBarSlotControls(in: slot, refreshingOn: true) { _ in controls() }
     }
 }
 
 private struct VerticalBarSlotControls<Key: Equatable, Controls: View>: ViewModifier {
+    /// Held, not observed: only the column draws what it holds.
+    let slot: VerticalBarSlot
     let key: Key
     let controls: (Key) -> Controls
-    @Environment(\.verticalBarSlot) private var slot
     @State private var owner = UUID()
 
     func body(content: Content) -> some View {
         content
-            .onAppear { slot?.show(AnyView(controls(key)), for: owner) }
-            .onChange(of: key) { newKey in slot?.update(AnyView(controls(newKey)), for: owner) }
-            // The bar arriving while the screen is up, with no appearance to hand the controls over
-            // on. A task rather than `onChange`, so it reads the slot from the render that set it.
-            .task(id: slot.map { ObjectIdentifier($0) }) {
-                slot?.show(AnyView(controls(key)), for: owner)
-            }
-            .onDisappear { slot?.clear(for: owner) }
+            .onAppear { slot.show(AnyView(controls(key)), for: owner) }
+            .onChange(of: key) { newKey in slot.update(AnyView(controls(newKey)), for: owner) }
+            .onDisappear { slot.clear(for: owner) }
     }
 }

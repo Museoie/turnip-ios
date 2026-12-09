@@ -8,9 +8,11 @@ struct AchievementsView: View {
     @ObservedObject var library: ClipLibrary
     @ObservedObject var vocabulary: VocabularyStore
     let close: () -> Void
+    /// iPhone Duo's shape (`ProfileScreenShape`): the top controls go down the vertical bar
+    /// instead.
+    @ObservedObject var shape: ProfileScreenShape
 
-    /// iPhone Duo's vertical bar, which the back button goes down instead.
-    @Environment(\.verticalBar) private var verticalBar
+    private var verticalBar: VerticalBar? { shape.verticalBar }
 
     private static let recentLimit = 5
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
@@ -41,7 +43,7 @@ struct AchievementsView: View {
         .navigationTitle("Achievements")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(verticalBar != nil)
-        .verticalBarSlotControls {
+        .verticalBarSlotControls(in: shape.controls) {
             ScrimIconButton(systemImage: "chevron.backward", accessibilityLabel: "Back to Profile", action: close)
                 .accessibilityIdentifier("achievements-back")
         }

@@ -17,6 +17,9 @@ struct LibraryNamingView: View {
     @ObservedObject var library: ClipLibrary
     @ObservedObject var vocabulary: VocabularyStore
     let close: () -> Void
+    /// iPhone Duo's shape (`ProfileScreenShape`): the top controls go down the vertical bar
+    /// instead, and the trash goes in a row under the bar beside the status UI's corner block.
+    @ObservedObject var shape: ProfileScreenShape
 
     @State private var index = 0
     @State private var dragOffset: CGFloat = 0
@@ -32,8 +35,8 @@ struct LibraryNamingView: View {
     @State private var isKeyboardShown = false
     @State private var removalPrompt: LibraryClipRemovalPrompt?
     @State private var removalFailure: String?
-    /// iPhone Duo's vertical bar, which the bar's items go down instead.
-    @Environment(\.verticalBar) private var verticalBar
+    private var verticalBar: VerticalBar? { shape.verticalBar }
+    private var statusCorner: StatusCorner? { shape.statusCorner }
 
     private static let slide: Animation = .easeInOut(duration: 0.3)
 
@@ -76,10 +79,11 @@ struct LibraryNamingView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar { toolbar }
-        .verticalBarSlotControls(refreshingOn: clips.isEmpty) { isEmpty in
+        .verticalBarSlotControls(in: shape.controls, refreshingOn: clips.isEmpty) { isEmpty in
             backButton
             if !isEmpty { removeButton }
         }
+        .statusCornerRow(clips.isEmpty ? nil : statusCorner) { removeButton }
         .libraryClipRemovalDialog($removalPrompt, remove: remove)
         .errorAlert("Couldn't delete the video", message: $removalFailure)
         // As on Name Clips, the bar gives its room to the naming controls while the name field
@@ -100,7 +104,9 @@ struct LibraryNamingView: View {
         .accessibilityIdentifier("needs-a-name-screen")
     }
 
-    /// None on iPhone Duo, where the items go down the vertical bar (`verticalBarSlotControls`).
+    /// None on iPhone Duo, where the items go down the vertical bar (`verticalBarSlotControls`),
+    /// and no trash beside the status UI's corner block, which goes under the bar instead
+    /// (`statusCornerRow`).
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         if verticalBar == nil {
@@ -109,13 +115,13 @@ struct LibraryNamingView: View {
                 // would double it.
                 ToolbarItem(placement: .navigationBarLeading) { backButton }
                     .sharedBackgroundVisibility(.hidden)
-                if !clips.isEmpty {
+                if !clips.isEmpty, statusCorner == nil {
                     ToolbarItem(placement: .topBarTrailing) { removeButton }
                         .sharedBackgroundVisibility(.hidden)
                 }
             } else {
                 ToolbarItem(placement: .navigationBarLeading) { backButton }
-                if !clips.isEmpty {
+                if !clips.isEmpty, statusCorner == nil {
                     ToolbarItem(placement: .topBarTrailing) { removeButton }
                 }
             }

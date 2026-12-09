@@ -76,7 +76,10 @@ control:
   move into the vertical bar's column, keeping their labels, values, traits and identifiers. Every screen past
   the root moves its top controls there the same way, keeping theirs too; a control that shows
   as a glyph there instead of its word keeps the word as its label ("Clip it", "Select",
-  "Cancel").
+  "Cancel"). Held upright, the inner display draws Home's filter and the settings control beside
+  the status UI's corner block instead of in the pages' bars, and the Profile's pushed screens
+  put their bars' trailing items in a row under the bar, all with the same labels, values,
+  traits and identifiers.
 - Stable `accessibilityIdentifier`s: `video-grid`, `video-tile-<localIdentifier>`,
   `limited-access-banner`, `select-more-videos`, `resolution-banner`,
   `cancel-video-resolution`, `photos-access-denied`, `open-settings`, `settings-button`,

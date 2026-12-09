@@ -424,8 +424,9 @@ private struct ResolvingDestination: View {
 /// to), so this instead floats in a manually-styled corner overlay, which supplies the padding. On
 /// iOS 26 the settings button is `SettingsToolbarButton` inside the bar's toolbar instead — living
 /// inside the bar's own hit-testing hierarchy rather than layered over it, and picking up native
-/// Liquid Glass bar-button styling. On iPhone Duo this draws the gear in the vertical bar's column
-/// on every OS (`RootTabView`), for both root tabs, as a Liquid Glass circle on iOS 26.
+/// Liquid Glass bar-button styling. On iPhone Duo this draws the gear outside the pages on every OS
+/// (`RootTabView`), for both root tabs, as a Liquid Glass circle on iOS 26: down the vertical bar's
+/// column, or beside the status UI's corner block.
 struct HomeSettingsButton: View {
     let action: () -> Void
 
@@ -459,8 +460,8 @@ struct SettingsToolbarButton: View {
 /// which picks the `Placement` for the OS: a real `ToolbarItem` on iOS 26 (in the bar's own
 /// hit-testing hierarchy, native Liquid Glass styling applied automatically) or a
 /// manually-styled corner overlay pre-26 (no system glass to anchor to, same reasoning as
-/// `HomeSettingsButton`; the overlay row supplies the padding). On iPhone Duo it sits above the
-/// gear in the vertical bar's column instead (`RootTabView`). Not `ScrimIconButton` for the
+/// `HomeSettingsButton`; the overlay row supplies the padding). On iPhone Duo it sits beside the
+/// gear outside the pages instead (`RootTabView`). Not `ScrimIconButton` for the
 /// drawn glyph: `Menu`'s `label` closure needs a bare glyph rather than a nested `Button`,
 /// the same reason `formatMenu` doesn't use it either — mirrors `ScrimIconButton`'s look so it
 /// still reads as the same control family.
@@ -468,9 +469,10 @@ struct GalleryFilterButton: View {
     enum Placement {
         case toolbar
         case overlay
-        /// In iPhone Duo's vertical bar, beside the gear `HomeSettingsButton` draws there: glass on
-        /// iOS 26, the overlay's scrim before, the same as `ScrimIconButton`'s default style.
-        case verticalBar
+        /// Among the root controls `RootTabView` draws outside the pages on iPhone Duo, beside the
+        /// gear `HomeSettingsButton` draws there: glass on iOS 26, the overlay's scrim before, the
+        /// same as `ScrimIconButton`'s default style.
+        case rootControls
     }
 
     @ObservedObject var viewModel: VideoLibraryViewModel
@@ -526,7 +528,7 @@ struct GalleryFilterButton: View {
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
                 .background(.black.opacity(0.4), in: Circle())
-        case .verticalBar:
+        case .rootControls:
             let circle = image
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
@@ -930,7 +932,7 @@ struct WordmarkNavigationBar: ViewModifier {
 /// scroll-edge glass once scrolled, and reachable because they're part of the bar's hit-testing
 /// hierarchy rather than layered over it. Pre-26 the bar is hidden outright (no glass to anchor a
 /// toolbar item to), so they fall back to a manually-styled corner overlay instead. On iPhone Duo
-/// neither: they sit in the vertical bar's column beside the page (`RootTabView`), so the bar
+/// neither: `RootTabView` draws them outside the pages (`rootTopControlsOutsidePages`), so the bar
 /// leaves them out. Internal so the DEBUG screenshot harness and previews match.
 struct HomeNavigationBar: ViewModifier {
     /// The gap between the two pre-26 overlay controls — the same spacing Camera's own
@@ -939,15 +941,16 @@ struct HomeNavigationBar: ViewModifier {
 
     @ObservedObject var viewModel: VideoLibraryViewModel
     let showSettings: () -> Void
-    @Environment(\.rootControlsInVerticalBar) private var controlsInVerticalBar
+    @Environment(\.rootTopControlsOutsidePages) private var controlsOutsidePages
 
-    /// Only the controls come and go with the vertical bar — folding or unfolding the phone moves
-    /// it — never the branch the page itself sits in, so the grid keeps its scroll position.
+    /// Only the controls come and go as the root takes them over — folding, unfolding or turning
+    /// the phone changes that — never the branch the page itself sits in, so the grid keeps its
+    /// scroll position.
     func body(content: Content) -> some View {
         let bar = content.modifier(WordmarkNavigationBar())
         if #available(iOS 26.0, *) {
             bar.toolbar {
-                if !controlsInVerticalBar {
+                if !controlsOutsidePages {
                     // Filter first, then the gear, as two separate items: adjacent trailing
                     // items share one glass capsule by default on iOS 26, and the fixed
                     // spacer between them is what splits that into two circles — the same
@@ -963,7 +966,7 @@ struct HomeNavigationBar: ViewModifier {
             }
         } else {
             bar.overlay(alignment: .topTrailing) {
-                if !controlsInVerticalBar {
+                if !controlsOutsidePages {
                     HStack(spacing: Self.overlaySpacing) {
                         GalleryFilterButton(viewModel: viewModel, placement: .overlay)
                         HomeSettingsButton(action: showSettings)

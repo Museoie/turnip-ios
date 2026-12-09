@@ -21,6 +21,9 @@ struct LibraryClipView: View {
     @ObservedObject var vocabulary: VocabularyStore
     /// Pops back once the last clip is deleted.
     let close: () -> Void
+    /// iPhone Duo's shape (`ProfileScreenShape`): the top controls go down the vertical bar
+    /// instead.
+    @ObservedObject var shape: ProfileScreenShape
 
     /// The clip on screen, once a swipe or a delete has moved off `clipID`.
     @State private var currentID: UUID?
@@ -44,8 +47,7 @@ struct LibraryClipView: View {
     @State private var draft = ""
     @State private var removalPrompt: LibraryClipRemovalPrompt?
     @State private var deleteFailure: String?
-    /// iPhone Duo's vertical bar, which the top controls go down instead.
-    @Environment(\.verticalBar) private var verticalBar
+    private var verticalBar: VerticalBar? { shape.verticalBar }
 
     private static let slideDuration: TimeInterval = 0.3
     private static let slide: Animation = .easeInOut(duration: slideDuration)
@@ -87,7 +89,7 @@ struct LibraryClipView: View {
         // the system's swipe back, so a swipe from the leading edge pages like any other.
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden(true)
-        .verticalBarSlotControls(refreshingOn: index != nil) { hasClip in
+        .verticalBarSlotControls(in: shape.controls, refreshingOn: index != nil) { hasClip in
             backButton
             if hasClip { deleteButton }
         }
