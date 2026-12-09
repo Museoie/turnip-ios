@@ -243,7 +243,8 @@ final class VerticalBarSlot: ObservableObject {
 /// its shape, and the slot they hand their top controls to for the bar's column. Handed to each
 /// screen as an object rather than as environment values: in the iOS 27.2 simulator a screen
 /// pushed onto the Profile's stack reads those values on its first render only, and the keys'
-/// defaults on every render after, so one pushed folded drew its own bar items with no column.
+/// defaults on every render after, so one pushed folded would draw its own bar items and leave
+/// the column empty.
 @MainActor
 final class ProfileScreenShape: ObservableObject {
     struct Value: Equatable {
