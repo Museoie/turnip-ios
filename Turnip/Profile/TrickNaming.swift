@@ -2,11 +2,13 @@ import Foundation
 
 /// A trick the Profile counts and groups by: a canonical name from the vocabulary, or the
 /// normalized text of a name the vocabulary doesn't map yet, which is still the user's trick.
-struct Trick: Hashable, Sendable {
+struct Trick: Hashable, Identifiable, Sendable {
     /// Normalized: what grouping compares.
     let key: String
     /// The vocabulary's spelling, or the normalized name for one it doesn't know.
     let name: String
+
+    var id: String { key }
 
     /// The name as a title: "Gainer".
     var title: String { name.prefix(1).uppercased() + name.dropFirst() }
