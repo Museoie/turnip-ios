@@ -72,37 +72,124 @@ final class RootNavigationTests: XCTestCase {
 
     // MARK: - Where the column's controls start
 
-    func testNoStatusBarFrameKeepsTheFloor() {
-        XCTAssertEqual(VerticalBar.controlsTop(statusBar: nil, windowHeight: 667), VerticalBar.statusBarFloor)
-        XCTAssertEqual(VerticalBar.controlsTop(statusBar: .zero, windowHeight: 667), VerticalBar.statusBarFloor)
+    /// The outer display's column, as measured in the iOS 27.2 simulator.
+    private let column = CGSize(width: 84, height: 678)
+
+    /// Nothing reserved over the column, as before iOS 27.1: the spacing alone.
+    func testNoOcclusionLeavesOnlyTheSpacing() {
+        XCTAssertEqual(VerticalBar.controlsTop(below: [], columnSize: column), VerticalBar.statusBarSpacing)
     }
 
-    /// The strip across the top that a status bar has always been ends above the floor.
-    func testAStatusBarStripKeepsTheFloor() {
-        let strip = CGRect(x: 0, y: 0, width: 458, height: 54)
-        XCTAssertEqual(VerticalBar.controlsTop(statusBar: strip, windowHeight: 667), VerticalBar.statusBarFloor)
-    }
-
-    func testAStatusBarReachingPastTheFloorMovesTheControlsUnderIt() {
-        let column = CGRect(x: 374, y: 0, width: 84, height: 200)
-        XCTAssertEqual(VerticalBar.controlsTop(statusBar: column, windowHeight: 667), 200)
-    }
-
-    /// `VerticalBar.statusBarMaximumShare` is the line: a frame ending exactly a third of the window
-    /// down still counts, and one a point deeper doesn't.
-    func testAStatusBarEndingExactlyAThirdOfTheWindowDownStillCounts() {
-        let atTheLine = CGRect(x: 374, y: 0, width: 84, height: 200)
-        XCTAssertEqual(VerticalBar.controlsTop(statusBar: atTheLine, windowHeight: 600), 200)
-        let pastTheLine = CGRect(x: 374, y: 0, width: 84, height: 201)
+    /// The outer display: the status UI's 174 pt region down the column, with the camera cutout
+    /// inside it, both measured in the iOS 27.2 simulator.
+    func testTheControlsStartUnderTheStatusRegion() {
+        let status = CGRect(x: 0, y: 0, width: 84, height: 174)
+        let cutout = CGRect(x: 17.67, y: 29.33, width: 37, height: 37)
         XCTAssertEqual(
-            VerticalBar.controlsTop(statusBar: pastTheLine, windowHeight: 600), VerticalBar.statusBarFloor)
+            VerticalBar.controlsTop(below: [cutout, status], columnSize: column),
+            174 + VerticalBar.statusBarSpacing)
     }
 
-    /// A frame spanning the whole column would put the controls off the bottom of the screen.
-    func testAStatusBarSpanningTheColumnIsIgnored() {
-        let wholeColumn = CGRect(x: 374, y: 0, width: 84, height: 667)
+    /// The status UI grows while it shows more, such as Maps' directions, and the controls follow.
+    func testAGrownStatusRegionMovesTheControlsDown() {
+        let grown = CGRect(x: 0, y: 0, width: 84, height: 260)
         XCTAssertEqual(
-            VerticalBar.controlsTop(statusBar: wholeColumn, windowHeight: 667), VerticalBar.statusBarFloor)
+            VerticalBar.controlsTop(below: [grown], columnSize: column), 260 + VerticalBar.statusBarSpacing)
+    }
+
+    /// A region starting within the spacing under the status UI joins it; one further down leaves
+    /// the controls room above it.
+    func testOnlyRegionsChainedDownFromTheTopCount() {
+        let status = CGRect(x: 0, y: 0, width: 84, height: 124)
+        let touching = CGRect(x: 0, y: 130, width: 84, height: 20)
+        XCTAssertEqual(
+            VerticalBar.controlsTop(below: [status, touching], columnSize: column),
+            150 + VerticalBar.statusBarSpacing)
+        let apart = CGRect(x: 0, y: 400, width: 84, height: 20)
+        XCTAssertEqual(
+            VerticalBar.controlsTop(below: [status, apart], columnSize: column),
+            124 + VerticalBar.statusBarSpacing)
+    }
+
+    /// A region covering the column is no head of it: the controls stop half the column down,
+    /// on screen.
+    func testARegionCoveringTheColumnIsBoundedToHalfOfIt() {
+        let whole = CGRect(x: 0, y: 0, width: 84, height: 678)
+        XCTAssertEqual(VerticalBar.controlsTop(below: [whole], columnSize: column), 339)
+    }
+
+    /// The inner display's inactive camera cutout sits over the pages, beside the column.
+    func testARegionBesideTheColumnIsIgnored() {
+        let beside = CGRect(x: -190, y: 0, width: 58, height: 60)
+        XCTAssertEqual(VerticalBar.controlsTop(below: [beside], columnSize: column), VerticalBar.statusBarSpacing)
+    }
+
+    // MARK: - The status UI's corner block
+
+    /// iPhone Duo's inner display held upright, as measured in the iOS 27.2 simulator.
+    func testABlockInTheTopTrailingCornerIsTheStatusCorner() {
+        let block = CGRect(x: 525, y: 0, width: 144, height: 82)
+        let corner = StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82)
+        XCTAssertEqual(corner?.width, 144)
+    }
+
+    /// Every other iPhone's status bar: a strip spanning the window, above the safe area. An
+    /// iPhone 18 Pro, as measured in the iOS 27.2 simulator.
+    func testAStatusBarStripIsNoCorner() {
+        let strip = CGRect(x: 0, y: 0, width: 402, height: 54)
+        XCTAssertNil(StatusCorner(
+            occlusions: [strip], windowSize: CGSize(width: 402, height: 874), safeAreaTop: 62))
+    }
+
+    /// An iPhone without a sensor housing: the strip reaches the safe area, but spans the window.
+    func testAStripReachingTheSafeAreaIsStillNoCorner() {
+        let strip = CGRect(x: 0, y: 0, width: 375, height: 20)
+        XCTAssertNil(StatusCorner(
+            occlusions: [strip], windowSize: CGSize(width: 375, height: 667), safeAreaTop: 20))
+    }
+
+    /// A block too wide to leave the row room beside it is no corner: the bar keeps its items.
+    func testABlockWiderThanHalfTheWindowIsNoCorner() {
+        let block = CGRect(x: 300, y: 0, width: 369, height: 82)
+        XCTAssertNil(StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
+    }
+
+    /// A camera cutout in the middle of the top edge leaves the bar's trailing items alone.
+    func testARegionAwayFromTheTrailingEdgeIsNoCorner() {
+        let cutout = CGRect(x: 300, y: 0, width: 69, height: 82)
+        XCTAssertNil(StatusCorner(
+            occlusions: [cutout], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
+    }
+
+    /// A region in the corner that stops short of the safe area leaves the bar's items clear of it.
+    func testABlockAboveTheSafeAreaIsNoCorner() {
+        let block = CGRect(x: 525, y: 0, width: 144, height: 40)
+        XCTAssertNil(StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
+    }
+
+    /// A region at the trailing edge that starts below the top isn't the status UI's block.
+    func testABlockBelowTheTopEdgeIsNoCorner() {
+        let block = CGRect(x: 525, y: 20, width: 144, height: 82)
+        XCTAssertNil(StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
+    }
+
+    /// A region wholly past the trailing edge covers nothing in the window.
+    func testABlockPastTheTrailingEdgeIsNoCorner() {
+        let block = CGRect(x: 669, y: 0, width: 144, height: 82)
+        XCTAssertNil(StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
+    }
+
+    /// A grown block keeps reaching the safe area, and the controls move further in with it.
+    func testAWiderBlockMovesTheControlsIn() {
+        let block = CGRect(x: 469, y: 0, width: 200, height: 82)
+        let corner = StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82)
+        XCTAssertEqual(corner?.width, 200)
     }
 
     // MARK: - Gallery columns

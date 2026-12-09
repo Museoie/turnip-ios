@@ -26,6 +26,8 @@ struct ProfileView: View {
     @Binding var path: [ProfileRoute]
     /// Opens the Settings sheet (`RootTabView`), from the gear in the Profile's bar.
     let openSettings: () -> Void
+    /// iPhone Duo's shape, for the screens pushed from here (`ProfileScreenShape`).
+    let screenShape: ProfileScreenShape
 
     @State private var filter: TrickGallery.Filter = .mine
     @AppStorage("profile.gallery.groupsByDate") private var groupsByDate = true
@@ -335,15 +337,18 @@ struct ProfileView: View {
     private func destination(for route: ProfileRoute) -> some View {
         switch route {
         case .needsAName(let ids):
-            LibraryNamingView(clipIDs: ids, library: library, vocabulary: vocabulary, close: pop)
+            LibraryNamingView(
+                clipIDs: ids, library: library, vocabulary: vocabulary, close: pop, shape: screenShape)
         case .gallery(let scope):
             TrickClipsView(
                 scope: scope, library: library, vocabulary: vocabulary,
-                open: { path.append(.clip($0, among: $1)) }, close: pop)
+                open: { path.append(.clip($0, among: $1)) }, close: pop, shape: screenShape)
         case .clip(let id, let among):
-            LibraryClipView(clipID: id, among: among, library: library, vocabulary: vocabulary, close: pop)
+            LibraryClipView(
+                clipID: id, among: among, library: library, vocabulary: vocabulary, close: pop,
+                shape: screenShape)
         case .achievements:
-            AchievementsView(library: library, vocabulary: vocabulary, close: pop)
+            AchievementsView(library: library, vocabulary: vocabulary, close: pop, shape: screenShape)
         }
     }
 
@@ -418,17 +423,17 @@ struct AchievementCard: View {
 /// The Profile root's nav bar: the shared transparent wordmark bar (`WordmarkNavigationBar`) plus
 /// the settings gear at its trailing end, placed with the same OS and iPhone Duo split
 /// `HomeNavigationBar` uses — a real `ToolbarItem` on iOS 26 (inside the bar's own hit-testing
-/// hierarchy), a corner overlay pre-26, and omitted on iPhone Duo where `RootTabView` puts the
-/// gear in the vertical bar instead.
+/// hierarchy), a corner overlay pre-26, and omitted on iPhone Duo where `RootTabView` draws the
+/// gear outside the pages instead.
 struct ProfileNavigationBar: ViewModifier {
     let showSettings: () -> Void
-    @Environment(\.rootControlsInVerticalBar) private var controlsInVerticalBar
+    @Environment(\.rootTopControlsOutsidePages) private var controlsOutsidePages
 
     func body(content: Content) -> some View {
         let bar = content.modifier(WordmarkNavigationBar())
         if #available(iOS 26.0, *) {
             bar.toolbar {
-                if !controlsInVerticalBar {
+                if !controlsOutsidePages {
                     ToolbarItem(placement: .topBarTrailing) {
                         SettingsToolbarButton(action: showSettings)
                     }
@@ -436,7 +441,7 @@ struct ProfileNavigationBar: ViewModifier {
             }
         } else {
             bar.overlay(alignment: .topTrailing) {
-                if !controlsInVerticalBar {
+                if !controlsOutsidePages {
                     HomeSettingsButton(action: showSettings)
                         .screenHeaderItemPlacement(hangsFromStatusBar: false)
                 }

@@ -1,5 +1,12 @@
 # Turnip — UI/UX Flow (v1 MVP)
 
+*Rev 49 · 2026-12-09 · On iPhone Duo's inner display held upright, where the
+status UI is a block in the top trailing corner, Home's filter and the settings
+gear move out of the root pages' bars to the block's side, and the Profile's
+pushed screens put their bars' trailing items in a row under the bar ("iPhone
+Duo"); the bars left them under the block. Down the vertical bar, controls
+start under the region the system reserves for the status UI.*
+
 *Rev 48 · 2026-12-08 · Contributing is offered once. With Settings' Contribute
 named clips off (§1a), the first save (§3, §3a) of a named clip of the user, on
 an analyzed video, opens the contribution sheet on "Help improve Turnip?"
@@ -473,10 +480,40 @@ and Home's destinations cover the window, so each lays its own column over
 itself, measured where it is presented (`verticalBarColumn`). The Profile's
 pushed screens keep to the pager beside the column, so each hands its
 controls to `RootTabView`, which lays them down the column while the screen
-is up (`verticalBarSlotControls`). A label too wide for the column becomes a
+is up (`verticalBarSlotControls`). They read the device's shape from an
+object the root writes (`ProfileScreenShape`), not from the environment: a
+screen pushed there reads the environment's values on its first render only,
+and the defaults after, so one pushed folded drew its own bar items and left
+the column empty. A label too wide for the column becomes a
 glyph there: Processing's "Clip it" is scissors, a trick grid's "Select" a
 check circle and "Cancel" a cross. Settings and the contribution sheet keep
 their system bars as they are.
+
+The column's controls start 16 pt under the region the system reserves for
+the status UI at its head (`VerticalBar.controlsTop(in:)`): 174 pt down the
+outer display and 124 pt down the inner one in the iOS 27.2 simulator. The
+region can be taller while the status UI shows more, such as Maps'
+directions; the controls start under whatever region the column is laid out
+with, though never past half the column.
+
+Held upright, the inner display has no vertical bar. The status UI is a block
+in the top trailing corner instead, 144 by 82 pt, reaching down to the top of
+the safe area beside the bars' items (`StatusCorner`). The system moves a bar's
+trailing items clear of the block only when the bar itself is resized, and the
+pager lays the page beside the current one out off screen, where no block
+shows, so that page's settings gear, and Home's filter, would sit under the
+block. So in this shape `RootTabView` draws the root pages' controls itself,
+outside the pager, in the row the bars lay their items in, level with the
+wordmark and ending 20 pt short of the block, as a bar's items end short of
+the screen's edge. The pages leave theirs out, as they do for the column.
+The Profile's pushed screens keep their bars' back button and title, but
+their trailing items would sit under the block too, and the title leaves
+room beside it for one control at most, so they go in a row of the screen's
+own under the bar, at its trailing edge (`statusCornerRow`): a trick grid's
+merge glyph and "Select" or "Cancel", and Needs a name's trash. Home's
+destinations and Settings, presented over the window, keep their top
+controls as they are: the system lays their bars' items clear of the block,
+and the screens with no bar start theirs at the top of the safe area.
 
 ### 1. Home / Video Gallery
 

@@ -499,7 +499,8 @@ theirs are one.
   icon, which plays the same slide.
 - Headed by the same "Turnip" wordmark Home leads with, as scroll content
   under the same transparent bar, with the same trailing settings gear
-  (`ProfileNavigationBar`, or in iPhone Duo's vertical bar), so the two pages'
+  (`ProfileNavigationBar`; on iPhone Duo in the vertical bar, or beside the
+  status UI's corner block on the inner display held upright), so the two pages'
   headers line up across the swipe. The bar's title, "Profile", is never drawn,
   but still names the page on a pushed screen's back button.
 - One scrolling page, top to bottom:
@@ -662,8 +663,9 @@ as tiles (`AchievementsView`):
   marked clips together, with the Clip view's confirmation (§5.2); with
   none of the row's clips left the grid goes back.
 - "Same Trick As…", a merge glyph beside "Select" (on iPhone Duo, down
-  the vertical bar), marks the trick as one with another (§4.5); the
-  grid then shows the two together.
+  the vertical bar, or on the inner display held upright, in a row under
+  the bar beside the status UI's corner block), marks the trick as one
+  with another (§4.5); the grid then shows the two together.
 - A filter switches between the user's clips (default) and the clips
   marked someone else ("Me" / "Someone else"): each clip is under
   exactly one of the two. It is the menu's first choice, and the menu's

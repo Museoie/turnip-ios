@@ -66,7 +66,10 @@ private struct FloatingTabBarClearance: ViewModifier {
 /// the vertical bar's width short of the page — which opened the app stuck partway into a swipe.
 /// Every screen past the root lays its top controls down the column too: the camera and Home's
 /// destinations over their own full-window frames, and the Profile's pushed screens, which keep
-/// to the pager beside it, through `profileScreenControls`.
+/// to the pager beside it, through `profileScreen`. Held upright, the inner display has no
+/// vertical bar but puts the status UI in a block at the top trailing corner, and Home's filter
+/// and the settings control move out of the pages to the block's side (`StatusCorner`); the
+/// Profile's pushed screens put their bar's trailing items in a row under the bar there.
 ///
 /// Owns the one `VideoLibraryViewModel` shared by the camera and Home, since a finished camera
 /// recording needs to hand its asset to the same gallery/navigation state a tapped tile would
@@ -81,15 +84,20 @@ struct RootTabView: View {
     /// draws, and observing it here would re-run this whole body, pages included, at that rate.
     /// The screen starts the session as it appears, and this view stops it as the camera closes.
     @State private var camera = CameraCaptureViewModel()
-    /// Where a screen the Profile pushed hands its top controls on iPhone Duo, for the vertical
-    /// bar's column here (`VerticalBarSlot`). Held, not observed, like `camera`: only the column
-    /// draws them (`ProfileScreenColumn`).
-    @State private var profileScreenControls = VerticalBarSlot()
+    /// iPhone Duo's shape for the screens the Profile pushes, and where they hand their top
+    /// controls for the vertical bar's column here (`ProfileScreenShape`). Held, not observed, like
+    /// `camera`: this view writes the shape, and only the column draws the controls
+    /// (`ProfileScreenColumn`).
+    @State private var profileScreen = ProfileScreenShape()
     @State private var selectedTab: MainTab
     @State private var profilePath: [ProfileRoute] = []
     @State private var showsCamera = false
     @State private var showsSettings = false
     @State private var recordingSaveError: String?
+    /// The status UI's corner block on iPhone Duo's inner display held upright, or nil
+    /// (`StatusCorner`). Measured over the whole window, which the root reader inside the safe area
+    /// doesn't reach.
+    @State private var statusCorner: StatusCorner?
 
     init() {
         _selectedTab = State(initialValue: MainTab.landing(for: .shared))
@@ -109,9 +117,12 @@ struct RootTabView: View {
         GeometryReader { proxy in
             let insets = proxy.safeAreaInsets
             let verticalBar = VerticalBar(safeAreaInsets: insets)
+            let corner = verticalBar == nil ? statusCorner : nil
+            let screenShape = ProfileScreenShape.Value(verticalBar: verticalBar, statusCorner: corner)
             ZStack(alignment: verticalBar?.edge == .leading ? .topLeading : .topTrailing) {
-                pager(verticalBar: verticalBar)
+                pager
                     .environment(\.rootControlsInVerticalBar, verticalBar != nil)
+                    .environment(\.rootTopControlsOutsidePages, verticalBar != nil || corner != nil)
                     .environment(\.verticalBar, verticalBar)
                     // Inside the side insets, so the pager's paging scroll view has none to center
                     // its pages in: on iPhone Duo the vertical bar's 84 pt would otherwise leave
@@ -131,11 +142,34 @@ struct RootTabView: View {
                     .transition(.opacity)
                 } else if let verticalBar, !profilePath.isEmpty {
                     // The pushed screen's own top controls, which it can't reach from the page.
-                    ProfileScreenColumn(slot: profileScreenControls, bar: verticalBar)
+                    ProfileScreenColumn(slot: profileScreen.controls, bar: verticalBar)
                         .transition(.opacity)
+                } else if let corner, swipeEnabled {
+                    StatusCornerControls(
+                        selectedTab: selectedTab,
+                        viewModel: viewModel,
+                        openSettings: { showsSettings = true })
+                    // Level with the wordmark, which each page lays out this far from the top of
+                    // the window (`WordmarkNavigationBar`): the page's bar shares the top inset
+                    // with the block here, so the page's top inset is the window's.
+                    .padding(.top, max(insets.top - ScreenHeaderMetrics.barHeight, 0))
+                    .padding(.trailing, corner.width)
+                    .transition(.opacity)
                 }
             }
             .background(Color.black)
+            // Written here, after the render that measured it: never during one.
+            .onAppear { profileScreen.update(screenShape) }
+            .onChange(of: screenShape) { profileScreen.update($0) }
+            .background {
+                GeometryReader { window in
+                    Color.clear.preference(
+                        key: StatusCornerKey.self,
+                        value: StatusCorner(in: window, safeAreaTop: insets.top))
+                }
+                .ignoresSafeArea()
+            }
+            .onPreferenceChange(StatusCornerKey.self) { statusCorner = $0 }
             // Hands the full window to the pages, top to bottom. A page-style `TabView` laid out
             // inside the safe area never gives its nested `NavigationStack` a top inset, and its
             // scroll views stop at the status bar instead of running under it; ignoring the safe
@@ -188,14 +222,14 @@ struct RootTabView: View {
 
     /// The pages. Only the Profile's pushed screens hand their controls to the column here: Home's
     /// destinations cover the window and lay their own down it.
-    private func pager(verticalBar: VerticalBar?) -> some View {
+    private var pager: some View {
         TabView(selection: $selectedTab) {
             ProfileView(
                 library: .shared,
                 vocabulary: .shared,
                 path: $profilePath,
-                openSettings: { showsSettings = true })
-                .environment(\.verticalBarSlot, verticalBar == nil ? nil : profileScreenControls)
+                openSettings: { showsSettings = true },
+                screenShape: profileScreen)
                 .background(PageSwipeLock(swipeEnabled: swipeEnabled))
                 .tag(MainTab.profile)
             HomeView(
@@ -318,18 +352,53 @@ private struct VerticalBarControls: View {
     private static let minimumBottomPadding: CGFloat = 16
 
     var body: some View {
-        VStack(spacing: 12) {
+        // Measures the column itself, which reaches the top of the window, for the status UI's
+        // region over it.
+        GeometryReader { column in
+            VStack(spacing: 12) {
+                if selectedTab == .home {
+                    GalleryFilterButton(viewModel: viewModel, placement: .rootControls)
+                        .transition(.opacity)
+                }
+                HomeSettingsButton(action: openSettings)
+                Spacer(minLength: 0)
+                FloatingTabBar(selectedTab: selectedTab, axis: .vertical, onSelect: onSelect)
+            }
+            .frame(width: column.size.width)
+            .padding(.top, VerticalBar.controlsTop(in: column))
+            .padding(.bottom, max(bottomInset, Self.minimumBottomPadding))
+        }
+        .animation(.easeInOut(duration: 0.2), value: selectedTab)
+    }
+}
+
+/// The root pages' top controls beside the status UI's corner block on iPhone Duo's inner display
+/// held upright (`StatusCorner`), where the pages' own bars would leave them under it: in the row
+/// a bar lays its items in, filter then gear as on Home's bar, ending as far from the block as a
+/// bar's items end from the screen's edge.
+private struct StatusCornerControls: View {
+    let selectedTab: MainTab
+    @ObservedObject var viewModel: VideoLibraryViewModel
+    let openSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
             if selectedTab == .home {
-                GalleryFilterButton(viewModel: viewModel, placement: .verticalBar)
+                GalleryFilterButton(viewModel: viewModel, placement: .rootControls)
                     .transition(.opacity)
             }
             HomeSettingsButton(action: openSettings)
-            Spacer(minLength: 0)
-            FloatingTabBar(selectedTab: selectedTab, axis: .vertical, onSelect: onSelect)
         }
-        .padding(.top, VerticalBar.controlsTop)
-        .padding(.bottom, max(bottomInset, Self.minimumBottomPadding))
+        .screenHeaderItemPlacement(hangsFromStatusBar: false)
         .animation(.easeInOut(duration: 0.2), value: selectedTab)
+    }
+}
+
+private struct StatusCornerKey: PreferenceKey {
+    static var defaultValue: StatusCorner? { nil }
+
+    static func reduce(value: inout StatusCorner?, nextValue: () -> StatusCorner?) {
+        value = value ?? nextValue()
     }
 }
 

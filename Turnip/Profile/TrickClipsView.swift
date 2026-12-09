@@ -20,6 +20,9 @@ struct TrickClipsView: View {
     let open: (_ clip: UUID, _ among: [UUID]) -> Void
     /// Pops back once removing has left the grid no clip.
     let close: () -> Void
+    /// iPhone Duo's shape (`ProfileScreenShape`): the top controls go down the vertical bar
+    /// instead, and the bar's items go in a row under the bar beside the status UI's corner block.
+    @ObservedObject var shape: ProfileScreenShape
 
     @State private var isSelecting = false
     @State private var selection: Set<UUID> = []
@@ -30,8 +33,8 @@ struct TrickClipsView: View {
     @State private var synonymSheetTrick: Trick?
     /// The trick this one was merged into on this screen, which it shows from then on.
     @State private var mergedKey: String?
-    /// iPhone Duo's vertical bar, which the bar's items go down instead.
-    @Environment(\.verticalBar) private var verticalBar
+    private var verticalBar: VerticalBar? { shape.verticalBar }
+    private var statusCorner: StatusCorner? { shape.statusCorner }
 
     private var currentScope: TrickGallery.Scope {
         TrickGallery.Scope(filter: scope.filter, day: scope.day, trickKey: mergedKey ?? scope.trickKey)
@@ -100,7 +103,7 @@ struct TrickClipsView: View {
         // Hidden while selecting, as Photos hides it: "Cancel" is the way out of a selection.
         .navigationBarBackButtonHidden(isSelecting || verticalBar != nil)
         .toolbar {
-            if verticalBar == nil, row != nil {
+            if verticalBar == nil, statusCorner == nil, row != nil {
                 if !isSelecting, row?.trick != nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(action: showSynonyms) {
@@ -122,7 +125,7 @@ struct TrickClipsView: View {
                 }
             }
         }
-        .verticalBarSlotControls(refreshingOn: verticalBarState) { state in
+        .verticalBarSlotControls(in: shape.controls, refreshingOn: verticalBarState) { state in
             // The back button stands down while selecting here too.
             if !state.isSelecting {
                 ScrimIconButton(systemImage: "chevron.backward", accessibilityLabel: "Back to Profile", action: close)
@@ -142,6 +145,16 @@ struct TrickClipsView: View {
                     action: toggleSelecting)
                 .accessibilityIdentifier("trick-clips-select")
             }
+        }
+        .statusCornerRow(row == nil ? nil : statusCorner) {
+            if !isSelecting, row?.trick != nil {
+                ScrimIconButton(
+                    systemImage: "arrow.triangle.merge", accessibilityLabel: "Same Trick As…",
+                    action: showSynonyms)
+                .accessibilityIdentifier("trick-clips-same-as")
+            }
+            ScrimTextButton(isSelecting ? "Cancel" : "Select", action: toggleSelecting)
+                .accessibilityIdentifier("trick-clips-select")
         }
         .safeAreaInset(edge: .bottom) {
             if isSelecting {
