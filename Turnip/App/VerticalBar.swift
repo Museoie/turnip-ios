@@ -78,14 +78,26 @@ struct VerticalBar: Equatable {
     }
 
     /// `controlsTop(below:columnSize:)` for the column `column` measures, from the regions the
-    /// system reserves over it. Nothing is reserved before iOS 27.1, which has no vertical bar
-    /// either.
+    /// system reserves over it (`occlusionFrames`).
     static func controlsTop(in column: GeometryProxy) -> CGFloat {
-        var occlusions: [CGRect] = []
+        controlsTop(below: column.occlusionFrames, columnSize: column.size)
+    }
+}
+
+extension GeometryProxy {
+    /// The regions the system reserves over this view for what covers it, the status UI and a
+    /// camera cutout among them, in the view's own coordinate space. None before iOS 27.1, which
+    /// has neither the vertical bar nor the corner block, and none in a build with an SDK that
+    /// predates the call: the build runs beside both and never sees them (`VerticalBar`). The
+    /// call is declared from the iOS 27.1 SDK on, so it's compiled in only where SwiftUICore's
+    /// module version is at least the iOS 27.2 SDK's 8.1.
+    fileprivate var occlusionFrames: [CGRect] {
+        #if canImport(SwiftUICore, _version: 8.1)
         if #available(iOS 27.1, *) {
-            occlusions = column.reservedRegions(kind: .occlusion).map(\.frame)
+            return reservedRegions(kind: .occlusion).map(\.frame)
         }
-        return controlsTop(below: occlusions, columnSize: column.size)
+        #endif
+        return []
     }
 }
 
@@ -111,12 +123,13 @@ struct StatusCorner: Equatable {
     static let maximumShare: CGFloat = 1.0 / 2.0
 
     /// The block among the active occlusions given in the window's coordinate space, or nil
-    /// without one: a region touching the top and trailing edges, no wider than `maximumShare` of
-    /// the window, and reaching down to `safeAreaTop`.
+    /// without one: a region inside the window touching its top and trailing edges, no wider than
+    /// `maximumShare` of it, and reaching down to `safeAreaTop`.
     init?(occlusions: [CGRect], windowSize: CGSize, safeAreaTop: CGFloat) {
         let tolerance: CGFloat = 0.5
         let blocks = occlusions.filter {
-            !$0.isEmpty && $0.minY <= tolerance && $0.maxX >= windowSize.width - tolerance
+            !$0.isEmpty && $0.minY <= tolerance && $0.minX < windowSize.width
+                && $0.maxX >= windowSize.width - tolerance
                 && $0.width <= windowSize.width * Self.maximumShare && $0.maxY >= safeAreaTop - tolerance
         }
         guard let leadingEdge = blocks.map(\.minX).min() else { return nil }
@@ -127,11 +140,7 @@ struct StatusCorner: Equatable {
     /// span the whole window: a view inside the safe area doesn't reach the block, and the
     /// system reports only the regions over a view.
     init?(in window: GeometryProxy, safeAreaTop: CGFloat) {
-        guard #available(iOS 27.1, *) else { return nil }
-        self.init(
-            occlusions: window.reservedRegions(kind: .occlusion).map(\.frame),
-            windowSize: window.size,
-            safeAreaTop: safeAreaTop)
+        self.init(occlusions: window.occlusionFrames, windowSize: window.size, safeAreaTop: safeAreaTop)
     }
 }
 
@@ -203,38 +212,55 @@ struct VerticalBarColumn<Content: View>: View {
         .frame(
             maxWidth: .infinity, maxHeight: .infinity,
             alignment: bar.edge == .leading ? .topLeading : .topTrailing)
-        .ignoresSafeArea(.container, edges: side.union(.top))
+        // The window's whole height whatever the screen keeps clear at its foot, the keyboard
+        // included: the controls start no further down than a share of the column's height, which
+        // a column cut short there would pull up under the status UI.
+        .ignoresSafeArea(.all, edges: side.union(.vertical))
     }
 }
 
 /// Where a screen pushed from the Profile hands its top controls on iPhone Duo, for `RootTabView`
 /// to lay down the vertical bar. The Profile's pages keep to the safe area beside the bar, so a
-/// screen pushed there can't reach the column itself; the root draws it for whichever screen
-/// appeared last, and the screen hands its controls over again whenever they change.
+/// screen pushed there can't reach the column itself; the root draws it for whichever screen still
+/// up appeared last, and the screen hands its controls over again whenever they change. Every
+/// screen up holds its controls here, not only the last: a screen that appears and disappears
+/// again with no appearance of the one above it, as the one under a cancelled swipe back does,
+/// hands the column back to that one.
 @MainActor
 final class VerticalBarSlot: ObservableObject {
     @Published private(set) var controls: AnyView?
-    private var owner: UUID?
+    /// The screens up, each with its controls, in the order they appeared.
+    private var holders: [(owner: UUID, controls: AnyView)] = []
+
+    /// The screen whose controls the column draws: the last of those up to appear.
+    var owner: UUID? { holders.last?.owner }
 
     /// `owner`'s controls take the column: the screen has just appeared.
     func show(_ controls: AnyView, for owner: UUID) {
-        self.owner = owner
+        holders.removeAll { $0.owner == owner }
+        holders.append((owner, controls))
         self.controls = controls
     }
 
     /// `owner`'s controls changed: redrawn only while they hold the column, so a screen still
-    /// under a pushed one can't take it back.
+    /// under a pushed one can't take it back, and kept for when they hold it again.
     func update(_ controls: AnyView, for owner: UUID) {
-        guard self.owner == owner else { return }
-        self.controls = controls
+        guard let index = holders.firstIndex(where: { $0.owner == owner }) else { return }
+        holders[index].controls = controls
+        if index == holders.indices.last {
+            self.controls = controls
+        }
     }
 
-    /// `owner` disappeared. A screen that appeared meanwhile keeps the column: on a push or a pop
-    /// the system can tell the arriving screen before the leaving one.
+    /// `owner` disappeared, and the screen that appeared last of those still up takes the column.
+    /// On a push or a pop the system can tell the arriving screen before the leaving one, which
+    /// keeps the column either way.
     func clear(for owner: UUID) {
-        guard self.owner == owner else { return }
-        self.owner = nil
-        controls = nil
+        let held = self.owner == owner
+        holders.removeAll { $0.owner == owner }
+        if held {
+            controls = holders.last?.controls
+        }
     }
 }
 

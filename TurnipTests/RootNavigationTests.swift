@@ -163,6 +163,27 @@ final class RootNavigationTests: XCTestCase {
             occlusions: [cutout], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
     }
 
+    /// A region in the corner that stops short of the safe area leaves the bar's items clear of it.
+    func testABlockAboveTheSafeAreaIsNoCorner() {
+        let block = CGRect(x: 525, y: 0, width: 144, height: 40)
+        XCTAssertNil(StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
+    }
+
+    /// A region at the trailing edge that starts below the top isn't the status UI's block.
+    func testABlockBelowTheTopEdgeIsNoCorner() {
+        let block = CGRect(x: 525, y: 20, width: 144, height: 82)
+        XCTAssertNil(StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
+    }
+
+    /// A region wholly past the trailing edge covers nothing in the window.
+    func testABlockPastTheTrailingEdgeIsNoCorner() {
+        let block = CGRect(x: 669, y: 0, width: 144, height: 82)
+        XCTAssertNil(StatusCorner(
+            occlusions: [block], windowSize: CGSize(width: 669, height: 951), safeAreaTop: 82))
+    }
+
     /// A grown block keeps reaching the safe area, and the controls move further in with it.
     func testAWiderBlockMovesTheControlsIn() {
         let block = CGRect(x: 469, y: 0, width: 200, height: 82)
