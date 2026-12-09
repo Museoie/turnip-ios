@@ -25,9 +25,8 @@ struct TrickClipsView: View {
     @State private var selection: Set<UUID> = []
     @State private var removalPrompt: LibraryClipRemovalPrompt?
     @State private var removalFailure: String?
-    @State private var isShowingSynonyms = false
-    /// The trick "Same Trick As…" was opened for, held while the sheet is up: a merge or a
-    /// separate made in it changes `row` under it.
+    /// The trick "Same Trick As…" is open for: setting it presents the sheet, which is handed it.
+    /// Held while the sheet is up, as a merge or a separate made in it changes `row` under it.
     @State private var synonymSheetTrick: Trick?
     /// The trick this one was merged into on this screen, which it shows from then on.
     @State private var mergedKey: String?
@@ -110,6 +109,10 @@ struct TrickClipsView: View {
                         .accessibilityLabel("Same Trick As…")
                         .accessibilityIdentifier("trick-clips-same-as")
                     }
+                    if #available(iOS 26.0, *) {
+                        // Two pieces of glass rather than one shared capsule.
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: toggleSelecting) {
@@ -146,12 +149,10 @@ struct TrickClipsView: View {
             }
         }
         .libraryClipRemovalDialog($removalPrompt, remove: remove)
-        .sheet(isPresented: $isShowingSynonyms) {
-            if let trick = synonymSheetTrick {
-                TrickSynonymSheet(
-                    trick: trick, ownTricks: ownTricks, vocabulary: vocabulary,
-                    merged: { mergedKey = $0.key }, separated: afterSeparating)
-            }
+        .sheet(item: $synonymSheetTrick) { trick in
+            TrickSynonymSheet(
+                trick: trick, ownTricks: ownTricks, vocabulary: vocabulary,
+                merged: { mergedKey = $0.key }, separated: afterSeparating)
         }
         .errorAlert("Couldn't delete the videos", message: $removalFailure)
         .accessibilityIdentifier("trick-clips")
@@ -210,7 +211,6 @@ struct TrickClipsView: View {
 
     private func showSynonyms() {
         synonymSheetTrick = row?.trick
-        isShowingSynonyms = synonymSheetTrick != nil
     }
 
     /// A separate that leaves the merged trick with none of the user's clips undoes the merge made
@@ -218,7 +218,7 @@ struct TrickClipsView: View {
     private func afterSeparating() {
         guard mergedKey != nil, row == nil else { return }
         mergedKey = nil
-        isShowingSynonyms = false
+        synonymSheetTrick = nil
     }
 
     private func toggleSelecting() {
