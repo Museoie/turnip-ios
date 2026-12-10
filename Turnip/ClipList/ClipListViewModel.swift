@@ -35,6 +35,8 @@ typealias SaveOneClipToPhotos = @Sendable (_ fileURL: URL, _ albumTitle: String?
 
 /// Saves a draft's take itself to Photos (`Draft.keepsOriginal`), dated when it was recorded, and
 /// returns the new asset's `PHAsset.localIdentifier`. Throws `ClipSaveError.photosSaveFailed`.
+/// `fileURL` is a copy of the take in the run's scratch directory, never the draft's own file
+/// (`saveOriginalIfKept`).
 ///
 /// Concurrency contract: same as `ExportOneClip`.
 typealias SaveOriginalToPhotos = @Sendable (_ fileURL: URL, _ recordedAt: Date) async throws -> String
@@ -79,8 +81,9 @@ enum ClipSaveError: Error, Equatable {
 let exportDirectoryNamePrefix = "turnip-export-"
 
 /// A fresh UUID-named scratch directory under the app's temp directory for one
-/// `save()` run. `save()` removes it once every clip has exported and saved (or
-/// failed) — nothing needs to outlive the run, since there is no share sheet here.
+/// `save()` run: the clips it exports, and the copy of a kept draft take Photos is handed.
+/// `save()` removes it once every file in it has saved (or failed) — nothing needs to
+/// outlive the run, since there is no share sheet here.
 @Sendable func defaultExportDirectory() -> URL {
     FileManager.default.temporaryDirectory
         .appendingPathComponent("\(exportDirectoryNamePrefix)\(UUID().uuidString)", isDirectory: true)
@@ -674,14 +677,14 @@ final class ClipListViewModel: ObservableObject {
 
     /// `save()`'s work, for a caller that already holds `isSaving`.
     private func writeToPhotosAndLibrary() async -> Bool {
-        // A draft's take, when it is kept, goes to Photos before any clip: the clips name it as
-        // their source from the first.
-        guard await saveOriginalIfKept() else { return false }
-
         let directory = makeDirectory()
         sweepStaleExportDirectories(in: directory.deletingLastPathComponent(), excluding: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+
+        // A draft's take, when it is kept, goes to Photos before any clip: the clips name it as
+        // their source from the first.
+        guard await saveOriginalIfKept(stagingIn: directory) else { return false }
 
         // Read once for the whole run rather than per clip: every clip in one Save Clips tap saves to
         // the same destination, and a setting change mid-save shouldn't split a run across two
@@ -796,12 +799,19 @@ final class ClipListViewModel: ObservableObject {
     /// Saves a draft's take to Photos when the Original tile is on Keep and it isn't there yet.
     /// `false` when it failed, with `saveFailureMessage` set: nothing else is saved, so a retry
     /// starts from the take again.
-    private func saveOriginalIfKept() async -> Bool {
+    ///
+    /// Photos is handed a copy of the take in the run's scratch `directory`, the temporary
+    /// directory every other file the app saves to Photos comes from, never the draft's own file:
+    /// PhotoKit has refused a save straight from the draft's folder in Application Support with
+    /// `PHPhotosError.operationInterrupted`. On APFS the copy is a clone, which takes neither time
+    /// nor space, and the run's cleanup removes it however the save ends.
+    private func saveOriginalIfKept(stagingIn directory: URL) async -> Bool {
         guard let draft, savesOriginal,
               let url = draft.store.videoURL(for: draft.draft.id)
         else { return true }
         do {
-            let identifier = try await saveOriginal(url, draft.draft.recordedAt)
+            let copy = try Self.copyOfTake(at: url, in: directory)
+            let identifier = try await saveOriginal(copy, draft.draft.recordedAt)
             originalAssetID = identifier
             lockedSourceAssetID = identifier
             writeDraft(items: items)
@@ -811,6 +821,22 @@ final class ClipListViewModel: ObservableObject {
             saveFailureMessage = ClipListAccessibility.originalSaveFailure(reason: Self.reason(for: error))
             return false
         }
+    }
+
+    /// The take copied into `directory` under its own name, which Photos keeps as the asset's
+    /// original filename. A take no longer on disk fails as `ClipPhotosSaver` reports one.
+    private static func copyOfTake(at url: URL, in directory: URL) throws -> URL {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw ClipSaveError.photosSaveFailed(
+                reason: ClipPhotosSaveError.missingInputFile(url).localizedDescription)
+        }
+        let copy = directory.appendingPathComponent(url.lastPathComponent)
+        do {
+            try FileManager.default.copyItem(at: url, to: copy)
+        } catch {
+            throw ClipSaveError.photosSaveFailed(reason: error.localizedDescription)
+        }
+        return copy
     }
 
     /// Records that one clip's video is now in Photos. Resolved by id rather than

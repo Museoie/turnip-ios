@@ -23,6 +23,9 @@ final class ClipListDraftTests: XCTestCase {
     private actor PhotosRecorder {
         var saves: [String] = []
         var originalDates: [Date] = []
+        /// Every file a take's save was handed, failed saves included, with what it held then.
+        var handedTakes: [(url: URL, contents: Data?)] = []
+        func handTake(_ url: URL) { handedTakes.append((url, try? Data(contentsOf: url))) }
         func original(_ url: URL, _ date: Date) {
             saves.append("original:\(url.lastPathComponent)")
             originalDates.append(date)
@@ -50,6 +53,7 @@ final class ClipListDraftTests: XCTestCase {
         recorder: PhotosRecorder,
         failingClipStart: Double? = nil,
         originalFails: Bool = false,
+        scratchDirectory: URL? = nil,
         recordSaved: @escaping RecordSavedClips = { _ in [] }
     ) -> ClipListViewModel {
         ClipListViewModel(
@@ -69,6 +73,7 @@ final class ClipListDraftTests: XCTestCase {
                 return "photos-\(url.deletingPathExtension().lastPathComponent)"
             },
             saveOriginal: { url, date in
+                await recorder.handTake(url)
                 if originalFails { throw ClipSaveError.photosSaveFailed(reason: "denied") }
                 await recorder.original(url, date)
                 return "photos-original"
@@ -76,7 +81,7 @@ final class ClipListDraftTests: XCTestCase {
             recordSaved: recordSaved,
             storePose: { _, _ in nil },
             makeDirectory: {
-                FileManager.default.temporaryDirectory
+                scratchDirectory ?? FileManager.default.temporaryDirectory
                     .appendingPathComponent("turnip-test-\(UUID().uuidString)", isDirectory: true)
             },
             settingsProvider: { TurnipSettings() },
@@ -150,8 +155,54 @@ final class ClipListDraftTests: XCTestCase {
         XCTAssertNil(store.draft(draft.id))
     }
 
+    /// Photos is handed a copy of the take in the run's scratch directory, never the draft's own
+    /// file in Application Support, and the copy goes with the run.
+    @MainActor
+    func testKeepHandsPhotosACopyOfTheTakeFromTheRunsScratchDirectory() async throws {
+        let (store, draft) = try await makeDraft()
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("turnip-test-\(UUID().uuidString)", isDirectory: true)
+        let recorder = PhotosRecorder()
+        let viewModel = makeViewModel(
+            store: store, draft: draft, items: [clip(2, 5)], recorder: recorder, scratchDirectory: scratch)
+
+        viewModel.toggleKeepsOriginal()
+        let saved = await viewModel.save()
+
+        XCTAssertTrue(saved)
+        let handed = await recorder.handedTakes
+        XCTAssertEqual(handed.count, 1)
+        let take = try XCTUnwrap(handed.first)
+        XCTAssertEqual(take.url.deletingLastPathComponent().path, scratch.path)
+        XCTAssertEqual(take.url.lastPathComponent, "take.mov", "Photos keeps the take's own name")
+        XCTAssertEqual(take.contents, Data("take".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path), "The copy goes with the run")
+    }
+
+    /// A take no longer on disk fails as `ClipPhotosSaver` reports one, without asking Photos.
+    @MainActor
+    func testAMissingTakeFailsWithoutAskingPhotos() async throws {
+        let (store, draft) = try await makeDraft()
+        let take = try XCTUnwrap(store.videoURL(for: draft.id))
+        try FileManager.default.removeItem(at: take)
+        let recorder = PhotosRecorder()
+        let viewModel = makeViewModel(store: store, draft: draft, items: [clip(2, 5)], recorder: recorder)
+
+        viewModel.toggleKeepsOriginal()
+        let saved = await viewModel.save()
+
+        XCTAssertFalse(saved)
+        let handed = await recorder.handedTakes
+        XCTAssertEqual(handed.count, 0)
+        let photos = await recorder.saves
+        XCTAssertEqual(photos, [])
+        let message = try XCTUnwrap(viewModel.saveFailureMessage)
+        let missing = try XCTUnwrap(ClipPhotosSaveError.missingInputFile(take).errorDescription)
+        XCTAssertTrue(message.contains(missing), message)
+    }
+
     /// The take that failed to save leaves every clip unsaved, so a retry starts from it again, and
-    /// the choice stays open.
+    /// the choice stays open. The draft keeps its own file; only the copy Photos was handed goes.
     @MainActor
     func testAFailedTakeSaveSavesNothingElseAndKeepsTheDraft() async throws {
         let (store, draft) = try await makeDraft()
@@ -165,6 +216,10 @@ final class ClipListDraftTests: XCTestCase {
         XCTAssertFalse(saved)
         let photos = await recorder.saves
         XCTAssertEqual(photos, [])
+        let take = try XCTUnwrap(store.videoURL(for: draft.id))
+        XCTAssertEqual(try Data(contentsOf: take), Data("take".utf8), "The draft keeps its take")
+        let handed = await recorder.handedTakes
+        XCTAssertEqual(handed.map { FileManager.default.fileExists(atPath: $0.url.path) }, [false])
         let message = try XCTUnwrap(viewModel.saveFailureMessage)
         XCTAssertTrue(message.hasPrefix(ClipListAccessibility.originalSaveFailure(reason: "")), message)
         XCTAssertTrue(message.contains("denied"), message)
