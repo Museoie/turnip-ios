@@ -199,6 +199,9 @@ require a manifest/signature. If a dependency is added, check both.
   scratch directory, hands each one to Photos through `ClipPhotosSaver`
   (add-only), and deletes the whole directory once the run ends — success or
   failure, since there is no Share action here to keep a file alive for. A
+  draft's take kept on Clip List reaches Photos the same way: as a copy in
+  that directory (an APFS clone of `take.mov`), never the draft's own file,
+  which stays in `Drafts/` until the draft goes. A
   `save()` call killed mid-run is swept by the next one
   (`sweepStaleExportDirectories`); the `turnip-export-` prefix is what makes
   the sweep recognize only our directories.
