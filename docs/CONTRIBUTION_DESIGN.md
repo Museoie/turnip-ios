@@ -80,26 +80,29 @@ sequences, never from video.
   the farm doesn't also start the model poll, which waits on a promoted
   model. Blank, every farm control is hidden and no farm call is made.
 
-The clip library ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §2) is built
-without its pose store or contribution state, so the built flow differs
-from this doc:
+The clip library ([`PROFILE_DESIGN.md`](PROFILE_DESIGN.md) §2) stores
+each saved clip's pose in `SourcePoseStore` and records the trick names
+confirmed held by the farm (`contributedNames`):
 
-- The pose comes from the analysis still in memory when the save
-  finishes, not from the library, and an outbox job keeps its own copy
-  until it is sent. So a clip can be contributed only in the save that
-  names it: no "Contribute named clips" on the Profile, no toggle on a Clip
-  view yet, and naming a clip later (Needs a name) sends nothing.
-- No `contributed_at` or dirty flag (§5.2), so an edit after a clip has
-  gone is not re-sent, and no label-only update
-  (`POST /api/clips/:id/labels`). An edit while it is still waiting does
-  go (§5.3).
+- **Save-time and post-save contribution**: a clip named during save goes
+  from the analysis in memory, and a clip named or edited later in Profile
+  (Needs a name or the Clip view) while Contribute named clips is on and
+  consented is queued from `SourcePoseStore` (`LibraryContribution`),
+  reusing the same upsert upload path.
+- **Saved-clip backfill**: Settings' Contribution section offers
+  "Contribute N saved clips" while signed in, consented, and contributing,
+  refreshing the farm vocabulary and queuing any saved clips with a stored
+  pose whose known vocabulary names are not yet confirmed on the farm
+  (including clips saved earlier or clips whose trick names were recently
+  promoted).
 - One pose sequence per source, the first contributed clip's person's
   (`MULTI_PERSON.md`); a clip of another person in the same video stays
-  behind, marked so in the sheet. *(Judgment call, until the farm holds
+  behind, marked so in the sheet, and post-save/backfill keeps the same
+  single-track invariant per source. *(Judgment call, until the farm holds
   more than one track per video.)*
 - Not built: reinstall reconciliation (§6), `video_id` for file imports
-  (§1.1), and an observer for `credentialRevokedNotification` (the
-  foreground check stands in).
+  (§1.1), a per-clip contribute toggle on the Clip view, and an observer
+  for `credentialRevokedNotification` (the foreground check stands in).
 
 The OTA trick model (§7) is built, in `Turnip/ModelUpdates/` and
 `Turnip/TrickModel/`: the poll stages a model the farm publishes beside

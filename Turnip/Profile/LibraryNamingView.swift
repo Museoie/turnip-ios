@@ -20,12 +20,14 @@ struct LibraryNamingView: View {
     /// iPhone Duo's shape (`ProfileScreenShape`): the top controls go down the vertical bar
     /// instead, and the trash goes in a row under the bar beside the status UI's corner block.
     @ObservedObject var shape: ProfileScreenShape
+    var outbox: ContributionOutbox = .shared
 
     @State private var index = 0
     @State private var dragOffset: CGFloat = 0
     @State private var dragAxis: Axis?
     @State private var settle = BrowseSwipe.Settle()
     @State private var draft = ""
+    @State private var editedClipIDs: Set<UUID> = []
     @FocusState private var isFieldFocused: Bool
     @State private var screenSize: CGSize = .zero
     /// From the keyboard's show until its hide has finished. This screen gets the keyboard as a
@@ -93,6 +95,7 @@ struct LibraryNamingView: View {
                 PrimaryActionBar(primaryTitle) {
                     if isLast {
                         commitDraft()
+                        flushEditedClips()
                         close()
                     } else {
                         go(to: index + 1)
@@ -100,6 +103,10 @@ struct LibraryNamingView: View {
                 }
                 .accessibilityIdentifier("needs-a-name-primary")
             }
+        }
+        .onDisappear {
+            commitDraft()
+            flushEditedClips()
         }
         .accessibilityIdentifier("needs-a-name-screen")
     }
@@ -131,6 +138,7 @@ struct LibraryNamingView: View {
     private var backButton: some View {
         ScrimIconButton(systemImage: "chevron.backward", accessibilityLabel: "Back to Profile") {
             commitDraft()
+            flushEditedClips()
             close()
         }
         .accessibilityIdentifier("needs-a-name-back")
@@ -233,6 +241,7 @@ struct LibraryNamingView: View {
     private func go(to target: Int) {
         guard clips.indices.contains(target) else { return }
         commitDraft()
+        flushEditedClips()
         settle.play(Self.slide) {
             index = target
             dragOffset = 0
@@ -273,9 +282,18 @@ struct LibraryNamingView: View {
 
     private func actions(for id: UUID) -> ClipNamingActions {
         ClipNamingActions(
-            add: { library.addName($0, origin: $1, to: id) },
-            remove: { library.removeName($0, from: id) },
-            replace: { library.replaceName($0, with: $1, in: id) },
+            add: {
+                library.addName($0, origin: $1, to: id)
+                editedClipIDs.insert(id)
+            },
+            remove: {
+                library.removeName($0, from: id)
+                editedClipIDs.insert(id)
+            },
+            replace: {
+                library.replaceName($0, with: $1, in: id)
+                editedClipIDs.insert(id)
+            },
             setIsMe: { setIsMe($0, for: id) })
     }
 
@@ -287,16 +305,30 @@ struct LibraryNamingView: View {
         if sameVideo.first?.id == id {
             for other in sameVideo.dropFirst() where other.isMe == clip.isMe {
                 library.setIsMe(isMe, for: other.id)
+                editedClipIDs.insert(other.id)
             }
         }
         library.setIsMe(isMe, for: id)
+        editedClipIDs.insert(id)
     }
 
     /// A name typed and left without pressing return still counts as given.
     private func commitDraft() {
         guard clips.indices.contains(index), !draft.isBlank else { return }
-        library.addName(draft, origin: .typed, to: clips[index].id)
+        let id = clips[index].id
+        library.addName(draft, origin: .typed, to: id)
+        editedClipIDs.insert(id)
         draft = ""
+    }
+
+    /// Queues any clips named or edited here for background contribution when contributing is on.
+    private func flushEditedClips() {
+        let ids = editedClipIDs
+        guard !ids.isEmpty else { return }
+        editedClipIDs.removeAll()
+        let outbox = self.outbox
+        let library = self.library
+        Task { await outbox.enqueueEditedClips(ids, from: library) }
     }
 }
 

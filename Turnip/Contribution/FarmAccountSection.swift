@@ -11,7 +11,11 @@ struct FarmAccountSection: View {
     @ObservedObject var outbox: ContributionOutbox
     @Binding var contributesClips: Bool
     let availability: ContributionRegion.Availability
+    @ObservedObject var library: ClipLibrary = .shared
+    @ObservedObject var vocabulary: VocabularyStore = .shared
     @State private var isConfirmingDeletion = false
+    @State private var isQueueingSavedClips = false
+    @State private var eligibleSavedClipCount = 0
     @State private var failureMessage: String?
 
     var body: some View {
@@ -19,6 +23,19 @@ struct FarmAccountSection: View {
             if isContributingOffered {
                 Toggle("Contribute named clips", isOn: $contributesClips)
                     .accessibilityIdentifier("settings-contribute-clips")
+            }
+            if canBackfillSavedClips, eligibleSavedClipCount > 0 {
+                Button(Self.contributeSavedClipsTitle(count: eligibleSavedClipCount)) {
+                    Task {
+                        isQueueingSavedClips = true
+                        defer { isQueueingSavedClips = false }
+                        await vocabulary.refresh()
+                        await outbox.enqueueSavedClips(from: library)
+                        await refreshEligibleSavedClipCount()
+                    }
+                }
+                .disabled(isQueueingSavedClips)
+                .accessibilityIdentifier("settings-contribute-saved-clips")
             }
             if outbox.waitingClipCount > 0 {
                 Label(waitingMessage, systemImage: "arrow.up.circle")
@@ -74,12 +91,61 @@ struct FarmAccountSection: View {
             Text(ContributionDisclosure.deletionMessage)
         }
         .errorAlert("Couldn't finish", message: $failureMessage)
+        .task(id: backfillRefreshKey) {
+            await refreshEligibleSavedClipCount()
+        }
     }
 
     /// The one way to delete the account, which deletes every contribution with it.
     static let deletionTitle = String(localized: "Delete My Account")
 
     private var isContributingOffered: Bool { availability == .available }
+
+    private var canBackfillSavedClips: Bool {
+        isContributingOffered && contributesClips && account.isSignedIn && account.credentials.hasConsented
+    }
+
+    private struct BackfillRefreshKey: Equatable {
+        let canBackfill: Bool
+        let clips: [LibraryClip]
+        let taxonomyVersion: Int
+        let queuedClipIDs: Set<UUID>
+    }
+
+    private var backfillRefreshKey: BackfillRefreshKey {
+        BackfillRefreshKey(
+            canBackfill: canBackfillSavedClips,
+            clips: library.clips,
+            taxonomyVersion: vocabulary.farm.taxonomyVersion,
+            queuedClipIDs: outbox.queuedClipIDs)
+    }
+
+    private func refreshEligibleSavedClipCount() async {
+        guard canBackfillSavedClips else {
+            eligibleSavedClipCount = 0
+            return
+        }
+        let allClips = library.clips
+        let farmVocabulary = vocabulary.farm
+        let queued = outbox.queuedClipIDs
+        let poseStore = library.poseStore
+        let count = await Task.detached(priority: .utility) {
+            let candidates = LibraryContribution.eligibleBackfillClips(
+                in: allClips, vocabulary: farmVocabulary, excluding: queued)
+            let sources = LibraryContribution.sources(
+                for: candidates, in: allClips, pose: { poseStore.pose($0) },
+                vocabulary: farmVocabulary, requireKnownVocabularyName: true)
+            return sources.reduce(0) { $0 + $1.clips.count }
+        }.value
+        guard !Task.isCancelled else { return }
+        eligibleSavedClipCount = count
+    }
+
+    static func contributeSavedClipsTitle(count: Int) -> String {
+        count == 1
+            ? String(localized: "Contribute 1 saved clip")
+            : String(localized: "Contribute \(count) saved clips")
+    }
 
     /// Background uploads say nothing on their own, so this is where a queue stuck behind an
     /// expired session gets noticed.
