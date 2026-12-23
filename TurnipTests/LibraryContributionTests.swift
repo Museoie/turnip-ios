@@ -82,7 +82,8 @@ final class LibraryContributionTests: XCTestCase {
     }
 
     private func makeSettings(contributes: Bool = true) -> TurnipSettingsStore {
-        let store = TurnipSettingsStore(defaults: UserDefaults(suiteName: "LibraryContributionTests-\(UUID().uuidString)")!)
+        let suite = "LibraryContributionTests-\(UUID().uuidString)"
+        let store = TurnipSettingsStore(defaults: UserDefaults(suiteName: suite)!)
         store.contributesClips = contributes
         return store
     }
@@ -180,7 +181,8 @@ final class LibraryContributionTests: XCTestCase {
         let someoneElse = makeClip(startTime: 0.2, endTime: 1.5, names: ["cork"], isMe: false, poseID: "p1")
         let unnamed = makeClip(startTime: 0.2, endTime: 1.5, names: [], poseID: "p1")
         let noPose = makeClip(startTime: 0.2, endTime: 1.5, names: ["cork"], poseID: nil)
-        let missingBlob = makeClip(sourceAssetID: "asset-2", startTime: 0.2, endTime: 1.5, names: ["cork"], poseID: "gone")
+        let missingBlob = makeClip(
+            sourceAssetID: "asset-2", startTime: 0.2, endTime: 1.5, names: ["cork"], poseID: "gone")
 
         let all = [good, gapHeavy, someoneElse, unnamed, noPose, missingBlob]
         let sources = LibraryContribution.sources(
@@ -247,25 +249,19 @@ final class LibraryContributionTests: XCTestCase {
         let videoID = VideoIdentity.videoID(forAssetIdentifier: "asset-post-save")
         let farm = ScriptedFarm([
             .init(status: 202, body: ""), // POST /api/labels/candidates for "backflip"
-            registered(videoID),
-            .init(status: 200, body: #"{"clips":[]}"#),
+            registered(videoID), .init(status: 200, body: #"{"clips":[]}"#),
             readBack(clipID: clipID, names: ["cork"])
         ])
         var currentVocab = TrickVocabulary.seed
         let outbox = makeOutbox(
-            account: makeAccount(client: farm.client),
-            settings: makeSettings(contributes: true),
-            library: library,
-            vocabulary: { currentVocab })
+            account: makeAccount(client: farm.client), settings: makeSettings(contributes: true),
+            library: library, vocabulary: { currentVocab })
 
         await outbox.enqueueEditedClips([clipID], from: library)
         await settled(outbox)
 
         XCTAssertEqual(farm.calls, [
-            "POST /api/labels/candidates",
-            "POST /api/sources",
-            "POST /api/clips",
-            "GET /api/sources/\(videoID)"
+            "POST /api/labels/candidates", "POST /api/sources", "POST /api/clips", "GET /api/sources/\(videoID)"
         ])
         // Only the delivered vocabulary name is recorded in `contributedNames`.
         XCTAssertEqual(library.clip(clipID)?.contributedNames?.map(\.name), ["cork"])
@@ -275,7 +271,9 @@ final class LibraryContributionTests: XCTestCase {
         // Now the maintainer promotes "backflip" into taxonomy v2.
         currentVocab = TrickVocabulary(
             taxonomyVersion: 2,
-            entries: TrickVocabulary.seed.entries + [TrickVocabulary.Entry(canonical: "backflip", aliases: ["backflip"])])
+            entries: TrickVocabulary.seed.entries + [
+                TrickVocabulary.Entry(canonical: "backflip", aliases: ["backflip"])
+            ])
         XCTAssertEqual(LibraryContribution.eligibleBackfillClips(in: library.clips, vocabulary: currentVocab).count, 1)
 
         farm.script([
@@ -306,16 +304,21 @@ final class LibraryContributionTests: XCTestCase {
             ]),
             sourceRecordedAt: nil)
 
+        struct GateCase {
+            let contributes: Bool
+            let signedIn: Bool
+            let consented: Bool
+        }
         let farm = ScriptedFarm([])
-        let cases: [(Bool, Bool, Bool)] = [
-            (false, true, true),  // switch off
-            (true, false, true),  // signed out
-            (true, true, false),  // not consented
+        let cases = [
+            GateCase(contributes: false, signedIn: true, consented: true),
+            GateCase(contributes: true, signedIn: false, consented: true),
+            GateCase(contributes: true, signedIn: true, consented: false)
         ]
-        for (contributes, signedIn, consented) in cases {
+        for gate in cases {
             let outbox = makeOutbox(
-                account: makeAccount(client: farm.client, signedIn: signedIn, consented: consented),
-                settings: makeSettings(contributes: contributes),
+                account: makeAccount(client: farm.client, signedIn: gate.signedIn, consented: gate.consented),
+                settings: makeSettings(contributes: gate.contributes),
                 library: library)
             await outbox.enqueueEditedClips([clipID], from: library)
             let backfillCount = await outbox.enqueueSavedClips(from: library)
