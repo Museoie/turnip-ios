@@ -117,7 +117,7 @@ final class CameraCaptureViewModel: NSObject, ObservableObject {
     private(set) lazy var levelMonitor = CameraLevelMonitor(recorder: rollRecorder)
     /// Loaded once, when the camera first starts, and reused across recordings. Nil until it
     /// loads, or if the bundled model is missing; recordings made meanwhile skip live pose.
-    private var poseModel: MoveNetMultiPoseModel?
+    private var poseModel: (any PoseEngine)?
     /// The consumer of the last stopped recording while it finishes scoring what was queued.
     /// Leaving the camera cancels it; a new take cannot start until it is done.
     private var drainingLivePose: LivePoseRecording?
@@ -855,7 +855,7 @@ extension CameraCaptureViewModel {
         guard poseModel == nil else { return }
         Task { [weak self] in
             do {
-                let model = try await MoveNetMultiPoseModel.load()
+                let model = try await PoseEngineLoader.load()
                 self?.poseModel = model
             } catch {
                 LivePoseLogger.logModelLoadFailure(error)
