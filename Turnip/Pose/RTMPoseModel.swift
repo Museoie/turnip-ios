@@ -113,17 +113,24 @@ actor RTMPoseModel: PoseEngine {
         guard extent.width > 0, extent.height > 0 else { return [] }
 
         let ratio = RTMDetDecoder.topLeftLetterboxRatio(sourceWidth: extent.width, sourceHeight: extent.height)
+        let detSize = CGFloat(RTMDetDecoder.inputSize)
         let detBuffer = try Self.makeBGRAPixelBuffer(
             width: RTMDetDecoder.inputSize, height: RTMDetDecoder.inputSize, fill: RTMDetDecoder.padValue)
 
-        // Core Image origin is bottom-left; place scaled image at the top-left of the 320×320 target.
+        // Core Image origin is bottom-left; place scaled image at the top-left of the 320×320 target
+        // and composite over a 114/255 solid background so pixels outside `detImage.extent` stay 114.
         let scaledHeight = extent.height * ratio
         let translateToOrigin = CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y)
         let scale = CGAffineTransform(scaleX: ratio, y: ratio)
-        let placeTopLeft = CGAffineTransform(
-            translationX: 0, y: CGFloat(RTMDetDecoder.inputSize) - scaledHeight)
-        let detImage = sourceImage.transformed(
-            by: translateToOrigin.concatenating(scale).concatenating(placeTopLeft))
+        let placeTopLeft = CGAffineTransform(translationX: 0, y: detSize - scaledHeight)
+        let padLevel = CGFloat(RTMDetDecoder.padValue) / 255.0
+        let detRect = CGRect(x: 0, y: 0, width: detSize, height: detSize)
+        let padBackground = CIImage(color: CIColor(red: padLevel, green: padLevel, blue: padLevel))
+            .cropped(to: detRect)
+        let detImage = sourceImage
+            .transformed(by: translateToOrigin.concatenating(scale).concatenating(placeTopLeft))
+            .composited(over: padBackground)
+            .cropped(to: detRect)
         ciContext.render(detImage, to: detBuffer)
 
         let detInput = try RTMDetDecoder.packNormalizedBGR(from: detBuffer)
