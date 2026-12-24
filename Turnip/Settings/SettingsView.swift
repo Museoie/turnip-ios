@@ -82,6 +82,7 @@ struct SettingsView: View {
             .task {
                 contributionAvailability = await ContributionRegion.currentAvailability()
                 if contributionAvailability != .available { settings.contributesClips = false }
+                if account.isAvailable { await VocabularyStore.shared.refresh() }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

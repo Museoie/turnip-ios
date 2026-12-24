@@ -266,8 +266,15 @@ final class VocabularyStore: ObservableObject {
     /// Fetches the farm's vocabulary when the last fetch is more than `refreshInterval` old, and
     /// adopts it only when it is newer. A failed fetch keeps what is held; naming never waits on it.
     func refreshIfStale(now: Date = Date()) async {
-        guard let client else { return }
+        guard client != nil else { return }
         if let lastRefresh, now.timeIntervalSince(lastRefresh) < Self.refreshInterval { return }
+        await refresh(now: now)
+    }
+
+    /// Fetches the farm's vocabulary immediately, bypassing the staleness interval, so Settings'
+    /// saved-clip contribution picks up newly promoted tricks right away.
+    func refresh(now: Date = Date()) async {
+        guard let client else { return }
         lastRefresh = now
         guard let fetched = try? await client.currentTaxonomy(),
               fetched.taxonomyVersion > farm.taxonomyVersion

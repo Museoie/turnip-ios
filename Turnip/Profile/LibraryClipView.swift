@@ -24,9 +24,11 @@ struct LibraryClipView: View {
     /// iPhone Duo's shape (`ProfileScreenShape`): the top controls go down the vertical bar
     /// instead.
     @ObservedObject var shape: ProfileScreenShape
+    var outbox: ContributionOutbox = .shared
 
     /// The clip on screen, once a swipe or a delete has moved off `clipID`.
     @State private var currentID: UUID?
+    @State private var editedClipIDs: Set<UUID> = []
     @State private var dragOffset: CGFloat = 0
     @State private var settle = BrowseSwipe.Settle()
     /// Which way the drag in progress went first, read for the rest of it: sideways pages, up
@@ -93,10 +95,11 @@ struct LibraryClipView: View {
             backButton
             if hasClip { deleteButton }
         }
-        .sheet(isPresented: $isShowingNames, onDismiss: commitDraft) {
+        .sheet(isPresented: $isShowingNames, onDismiss: commitAndFlush) {
             LibraryClipNamesSheet(
                 clipID: shownID, library: library, vocabulary: vocabulary, draft: $draft,
-                commitDraft: commitDraft)
+                commitDraft: commitDraft,
+                onEdit: { editedClipIDs.insert($0) })
         }
         .libraryClipRemovalDialog($removalPrompt, remove: delete)
         .errorAlert("Couldn't delete the video", message: $deleteFailure)
@@ -114,7 +117,7 @@ struct LibraryClipView: View {
             dragWasScrub = false
             springBack()
         }
-        .onDisappear(perform: commitDraft)
+        .onDisappear(perform: commitAndFlush)
         .accessibilityIdentifier("clip-view")
     }
 
@@ -134,7 +137,7 @@ struct LibraryClipView: View {
 
     private var backButton: some View {
         ScrimIconButton(systemImage: "chevron.backward", accessibilityLabel: "Back") {
-            commitDraft()
+            commitAndFlush()
             close()
         }
         .accessibilityIdentifier("clip-view-back")
@@ -252,7 +255,7 @@ struct LibraryClipView: View {
     /// typed to the clip being left, then slides to the clip at `target` in `clips`.
     private func go(to target: Int, in clips: [LibraryClip]) {
         guard clips.indices.contains(target) else { return }
-        commitDraft()
+        commitAndFlush()
         isTurningPage = true
         settle.play(Self.slide) {
             currentID = clips[target].id
@@ -279,8 +282,20 @@ struct LibraryClipView: View {
     /// A name typed and left without pressing return still counts as given.
     private func commitDraft() {
         guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        library.addName(draft, origin: .typed, to: shownID)
+        let id = shownID
+        library.addName(draft, origin: .typed, to: id)
+        editedClipIDs.insert(id)
         draft = ""
+    }
+
+    private func commitAndFlush() {
+        commitDraft()
+        let ids = editedClipIDs
+        guard !ids.isEmpty else { return }
+        editedClipIDs.removeAll()
+        let outbox = self.outbox
+        let library = self.library
+        Task { await outbox.enqueueEditedClips(ids, from: library) }
     }
 
     /// Removes the clip, after its video when that goes too. A video Photos didn't delete — the
@@ -435,6 +450,7 @@ private struct LibraryClipNamesSheet: View {
     @ObservedObject var vocabulary: VocabularyStore
     @Binding var draft: String
     let commitDraft: () -> Void
+    let onEdit: (UUID) -> Void
 
     @FocusState private var isFieldFocused: Bool
 
@@ -475,9 +491,21 @@ private struct LibraryClipNamesSheet: View {
 
     private func actions(for id: UUID) -> ClipNamingActions {
         ClipNamingActions(
-            add: { library.addName($0, origin: $1, to: id) },
-            remove: { library.removeName($0, from: id) },
-            replace: { library.replaceName($0, with: $1, in: id) },
-            setIsMe: { library.setIsMe($0, for: id) })
+            add: {
+                library.addName($0, origin: $1, to: id)
+                onEdit(id)
+            },
+            remove: {
+                library.removeName($0, from: id)
+                onEdit(id)
+            },
+            replace: {
+                library.replaceName($0, with: $1, in: id)
+                onEdit(id)
+            },
+            setIsMe: {
+                library.setIsMe($0, for: id)
+                onEdit(id)
+            })
     }
 }

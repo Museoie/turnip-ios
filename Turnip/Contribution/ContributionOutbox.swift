@@ -112,7 +112,8 @@ final class ContributionOutbox: ObservableObject {
         store: ContributionOutboxStore(directory: ContributionOutboxStore.defaultDirectory),
         savedClip: { ClipLibrary.shared.clip($0) },
         // The farm's own: a name only the user's synonyms know isn't one the farm accepts.
-        vocabulary: { VocabularyStore.shared.farm })
+        vocabulary: { VocabularyStore.shared.farm },
+        onDelivered: { ClipLibrary.shared.markContributed($0) })
 
     /// What a failed attempt means for its job.
     enum Disposition: Equatable {
@@ -154,6 +155,8 @@ final class ContributionOutbox: ObservableObject {
     private let savedClip: @MainActor (UUID) -> LibraryClip?
     /// The vocabulary a job's names are checked against when it is sent.
     private let vocabulary: @MainActor () -> TrickVocabulary
+    /// Called once the farm's read-back confirms holding the delivered clips.
+    private let onDelivered: @MainActor ([ClipContribution]) -> Void
     private let now: () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private let pathMonitor = NWPathMonitor()
@@ -171,6 +174,7 @@ final class ContributionOutbox: ObservableObject {
         store: ContributionOutboxStore,
         savedClip: @escaping @MainActor (UUID) -> LibraryClip?,
         vocabulary: @escaping @MainActor () -> TrickVocabulary,
+        onDelivered: @escaping @MainActor ([ClipContribution]) -> Void = { _ in },
         now: @escaping () -> Date = Date.init,
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
             try await Task.sleep(nanoseconds: ContributionOutbox.sleepNanoseconds(for: seconds))
@@ -181,6 +185,7 @@ final class ContributionOutbox: ObservableObject {
         self.store = store
         self.savedClip = savedClip
         self.vocabulary = vocabulary
+        self.onDelivered = onDelivered
         self.now = now
         self.sleep = sleep
         observe()
@@ -193,6 +198,12 @@ final class ContributionOutbox: ObservableObject {
     var waitingClipCount: Int {
         jobs.reduce(0) { $0 + $1.source.clips.count }
     }
+
+    var queuedClipIDs: Set<UUID> {
+        Set(jobs.flatMap { $0.source.clips.map(\.clipID) })
+    }
+
+    var isReadyToSend: Bool { canSend }
 
     private var canSend: Bool {
         settings.contributesClips && account.isSignedIn && account.credentials.hasConsented
@@ -215,6 +226,60 @@ final class ContributionOutbox: ObservableObject {
         jobs.append(job)
         await store.write(job)
         resume()
+    }
+
+    /// Queues clips that were named or edited in Profile after saving, reading their stored poses
+    /// off the main actor. Clips already waiting in the outbox are skipped because `currentSource`
+    /// picks up their latest library names automatically when they send.
+    func enqueueEditedClips(_ clipIDs: Set<UUID>, from library: ClipLibrary) async {
+        guard canSend, !clipIDs.isEmpty else { return }
+        let alreadyQueued = queuedClipIDs
+        let targetClips = library.clips.filter { clipIDs.contains($0.id) && !alreadyQueued.contains($0.id) }
+        guard !targetClips.isEmpty else { return }
+        let allClips = library.clips
+        let poseStore = library.poseStore
+        let farmVocabulary = vocabulary()
+        let sources = await Task.detached(priority: .utility) {
+            LibraryContribution.sources(
+                for: targetClips, in: allClips, pose: { poseStore.pose($0) },
+                vocabulary: farmVocabulary, requireKnownVocabularyName: false)
+        }.value
+        guard canSend else { return }
+        await enqueueDeduplicated(sources)
+    }
+
+    /// Backfills all saved clips in `library` that have a stored pose and at least one vocabulary
+    /// name not yet confirmed on the farm. Returns how many clips were queued.
+    @discardableResult
+    func enqueueSavedClips(from library: ClipLibrary) async -> Int {
+        guard canSend else { return 0 }
+        let farmVocabulary = vocabulary()
+        let targetClips = LibraryContribution.eligibleBackfillClips(
+            in: library.clips, vocabulary: farmVocabulary, excluding: queuedClipIDs)
+        guard !targetClips.isEmpty else { return 0 }
+        let allClips = library.clips
+        let poseStore = library.poseStore
+        let sources = await Task.detached(priority: .utility) {
+            LibraryContribution.sources(
+                for: targetClips, in: allClips, pose: { poseStore.pose($0) },
+                vocabulary: farmVocabulary, requireKnownVocabularyName: true)
+        }.value
+        guard canSend else { return 0 }
+        return await enqueueDeduplicated(sources)
+    }
+
+    /// Filters out any clips that entered the queue while poses were being read off the main actor.
+    @discardableResult
+    private func enqueueDeduplicated(_ sources: [SourceContribution]) async -> Int {
+        let alreadyQueued = queuedClipIDs
+        var count = 0
+        for source in sources {
+            let freshClips = source.clips.filter { !alreadyQueued.contains($0.clipID) }
+            guard !freshClips.isEmpty else { continue }
+            await enqueue(SourceContribution(videoID: source.videoID, pose: source.pose, clips: freshClips))
+            count += freshClips.count
+        }
+        return count
     }
 
     /// Sends whatever is waiting, starting now even if a retry's wait has time left: called
@@ -330,6 +395,7 @@ final class ContributionOutbox: ObservableObject {
                 Self.logger.error("The farm's read-back doesn't hold what was sent")
                 return .retry(after: nil)
             }
+            onDelivered(sent.source.clips)
             return .settled
         } catch {
             return handle(error, session: session)

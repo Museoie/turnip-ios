@@ -54,6 +54,10 @@ struct LibraryClip: Codable, Hashable, Identifiable, Sendable {
     /// the user's recent names (`ClipLibrary.recentNames`). `nil` for a clip saved before the
     /// library kept it, which counts from `savedAt`.
     var namedAt: Date?
+    /// The trick names last confirmed held by the farm for this clip (`ContributionOutbox`), or
+    /// `nil` if the clip has never been contributed. Optional so libraries saved before this field
+    /// existed still decode cleanly.
+    var contributedNames: [ClipName]?
 
     var duration: TimeInterval { endTime - startTime }
 }
@@ -301,7 +305,8 @@ final class ClipLibrary: ObservableObject {
                     ?? savedAt,
                 savedAt: existing?.savedAt ?? savedAt,
                 // A save again with the same names gives none.
-                namedAt: existing.map { $0.names == saved.names } == true ? existing?.namedAt : savedAt)
+                namedAt: existing.map { $0.names == saved.names } == true ? existing?.namedAt : savedAt,
+                contributedNames: existing?.contributedNames)
             if let index = clips.firstIndex(where: { $0.id == saved.id }) {
                 clips[index] = clip
             } else {
@@ -352,6 +357,20 @@ final class ClipLibrary: ObservableObject {
             clip.isMe = isMe
             return true
         }
+    }
+
+    /// Records the exact trick names the farm confirmed holding for each delivered clip, so
+    /// post-save contribution and saved-clip backfill skip clips whose current vocabulary names
+    /// are already on the farm.
+    func markContributed(_ delivered: [ClipContribution]) {
+        var changed = false
+        for item in delivered {
+            guard let index = clips.firstIndex(where: { $0.id == item.clipID }) else { continue }
+            guard clips[index].contributedNames != item.names else { continue }
+            clips[index].contributedNames = item.names
+            changed = true
+        }
+        if changed { persist() }
     }
 
     /// Removes a clip from the library; its video in Photos is the caller's to delete or keep. A
