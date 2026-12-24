@@ -213,10 +213,9 @@ struct ProcessingPipeline: Sendable {
         self.poseArchive = poseArchive
     }
 
-    /// Loads the bundled MoveNet MultiPose model once, then answers each frame with everyone it
-    /// found.
+    /// Loads the active pose engine once, then answers each frame with everyone it found.
     private static let defaultInference: InferenceFactory = {
-        let model = try await MoveNetMultiPoseModel.load()
+        let model = try await PoseEngineLoader.load()
         return { frame in try await model.runInference(on: frame.pixelBuffer) }
     }
 

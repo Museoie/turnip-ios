@@ -28,7 +28,7 @@ import TensorFlowLite
 /// Construct via `load()`, not `init`: an actor's synchronous `init` runs in the *caller's*
 /// context, so calling it from a `@MainActor` `Task` would put the model mmap + tensor allocation
 /// on the UI thread. `init` is private to make that impossible to do by accident.
-actor MoveNetMultiPoseModel {
+actor MoveNetMultiPoseModel: PoseEngine {
     private let interpreter: Interpreter
     /// The input size the interpreter's tensors are allocated for.
     private var allocatedInputSize: CGSize
@@ -36,6 +36,11 @@ actor MoveNetMultiPoseModel {
     /// tensors on its own queue and only cross into the actor for `invoke()`; the file path reaches
     /// it through `runInference(on pixelBuffer:)`.
     nonisolated let inputPreparer = PoseInputPreparer(longSide: MoveNetMultiPoseModel.inputLongSide)
+
+    /// Stable engine identifier matching `sources.pose_engine` on turnip-farm and
+    /// `input_desc.pose_engine` in turnip-ml's model manifest.
+    static let engineIdentifier = "movenet-mp-lightning-\(inputLongSide)"
+    nonisolated var engineIdentifier: String { Self.engineIdentifier }
 
     /// The longer side of every input. Not the reference implementation's default of 256: at 256
     /// a far athlete is too few pixels tall to be found at all, and the detection evaluation lost
