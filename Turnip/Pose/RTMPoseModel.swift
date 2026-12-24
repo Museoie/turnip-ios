@@ -7,7 +7,7 @@ import TensorFlowLite
 /// Top-down 2D pose engine backed by two TFLite fp16 models: `RTMDet-nano` (person detector,
 /// `320×320` BGR) and `RTMPose-t` (`256×192` RGB SimCC), plus Phase 0 isotonic score calibration.
 ///
-/// Activated behind `TURNIP_POSE_ENGINE=rtmpose-t` via `PoseEngineLoader.load()`.
+/// Default pose engine loaded via `PoseEngineLoader.load()`.
 actor RTMPoseModel: PoseEngine {
     static let engineIdentifier = "rtmpose-t-256x192"
     static let detectorResource = "rtmdet_nano_person_fp16"
@@ -112,6 +112,18 @@ actor RTMPoseModel: PoseEngine {
         let extent = sourceImage.extent
         guard extent.width > 0, extent.height > 0 else { return [] }
 
+        let detections = try detectPeople(in: sourceImage)
+        if detections.isEmpty { return [] }
+
+        let cropBuffer = try Self.makeBGRAPixelBuffer(
+            width: SimCCDecoder.inputWidth, height: SimCCDecoder.inputHeight, fill: 0)
+        return try detections.map { detection in
+            try estimatePose(for: detection, in: sourceImage, cropBuffer: cropBuffer)
+        }
+    }
+
+    private func detectPeople(in sourceImage: CIImage) throws -> [RTMDetDetection] {
+        let extent = sourceImage.extent
         let ratio = RTMDetDecoder.topLeftLetterboxRatio(sourceWidth: extent.width, sourceHeight: extent.height)
         let detSize = CGFloat(RTMDetDecoder.inputSize)
         let detBuffer = try Self.makeBGRAPixelBuffer(
@@ -140,50 +152,47 @@ actor RTMPoseModel: PoseEngine {
             fromFloat32: try detectorInterpreter.output(at: detectorBoxesOutputIndex).data)
         let rawScores = TensorDequantizer.floats(
             fromFloat32: try detectorInterpreter.output(at: detectorScoresOutputIndex).data)
-        let detections = try RTMDetDecoder.decode(
-            boxes: rawBoxes, scores: rawScores, letterboxRatio: ratio)
-        if detections.isEmpty { return [] }
+        return try RTMDetDecoder.decode(boxes: rawBoxes, scores: rawScores, letterboxRatio: ratio)
+    }
 
-        let cropBuffer = try Self.makeBGRAPixelBuffer(
-            width: SimCCDecoder.inputWidth, height: SimCCDecoder.inputHeight, fill: 0)
-        var people: [DetectedPerson] = []
-        people.reserveCapacity(detections.count)
+    private func estimatePose(
+        for detection: RTMDetDetection,
+        in sourceImage: CIImage,
+        cropBuffer: CVPixelBuffer
+    ) throws -> DetectedPerson {
+        let extent = sourceImage.extent
+        let geometry = SimCCDecoder.boxToCenterScale(detection.box)
+        Self.fillBuffer(cropBuffer, value: 0)
+        let cropRectCI = CGRect(
+            x: extent.origin.x + geometry.center.x - geometry.scale.width / 2,
+            y: extent.origin.y + extent.height - (geometry.center.y + geometry.scale.height / 2),
+            width: geometry.scale.width,
+            height: geometry.scale.height)
+        let scaleX = CGFloat(SimCCDecoder.inputWidth) / geometry.scale.width
+        let scaleY = CGFloat(SimCCDecoder.inputHeight) / geometry.scale.height
+        let cropTransform = CGAffineTransform(translationX: -cropRectCI.origin.x, y: -cropRectCI.origin.y)
+            .concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))
+        ciContext.render(sourceImage.transformed(by: cropTransform), to: cropBuffer)
 
-        for detection in detections {
-            let geometry = SimCCDecoder.boxToCenterScale(detection.box)
-            Self.fillBuffer(cropBuffer, value: 0)
-            let cropRectCI = CGRect(
-                x: extent.origin.x + geometry.center.x - geometry.scale.width / 2,
-                y: extent.origin.y + extent.height - (geometry.center.y + geometry.scale.height / 2),
-                width: geometry.scale.width,
-                height: geometry.scale.height)
-            let scaleX = CGFloat(SimCCDecoder.inputWidth) / geometry.scale.width
-            let scaleY = CGFloat(SimCCDecoder.inputHeight) / geometry.scale.height
-            let cropTransform = CGAffineTransform(translationX: -cropRectCI.origin.x, y: -cropRectCI.origin.y)
-                .concatenating(CGAffineTransform(scaleX: scaleX, y: scaleY))
-            ciContext.render(sourceImage.transformed(by: cropTransform), to: cropBuffer)
-
-            let poseInput = try SimCCDecoder.packNormalizedRGB(from: cropBuffer)
-            try poseInterpreter.copy(poseInput, toInputAt: 0)
-            try poseInterpreter.invoke()
-            let simccX = TensorDequantizer.floats(
-                fromFloat32: try poseInterpreter.output(at: poseSimCCXOutputIndex).data)
-            let simccY = TensorDequantizer.floats(
-                fromFloat32: try poseInterpreter.output(at: poseSimCCYOutputIndex).data)
-            let keypoints = try SimCCDecoder.decode(
-                simccX: simccX,
-                simccY: simccY,
-                geometry: geometry,
-                frameSize: extent.size,
-                calibration: calibration)
-            let box = NormalizedRect(
-                minX: Float(detection.box.minX / extent.width),
-                maxX: Float(detection.box.maxX / extent.width),
-                minY: Float(detection.box.minY / extent.height),
-                maxY: Float(detection.box.maxY / extent.height))
-            people.append(DetectedPerson(score: detection.score, box: box, keypoints: keypoints))
-        }
-        return people
+        let poseInput = try SimCCDecoder.packNormalizedRGB(from: cropBuffer)
+        try poseInterpreter.copy(poseInput, toInputAt: 0)
+        try poseInterpreter.invoke()
+        let simccX = TensorDequantizer.floats(
+            fromFloat32: try poseInterpreter.output(at: poseSimCCXOutputIndex).data)
+        let simccY = TensorDequantizer.floats(
+            fromFloat32: try poseInterpreter.output(at: poseSimCCYOutputIndex).data)
+        let keypoints = try SimCCDecoder.decode(
+            simccX: simccX,
+            simccY: simccY,
+            geometry: geometry,
+            frameSize: extent.size,
+            calibration: calibration)
+        let box = NormalizedRect(
+            minX: Float(detection.box.minX / extent.width),
+            maxX: Float(detection.box.maxX / extent.width),
+            minY: Float(detection.box.minY / extent.height),
+            maxY: Float(detection.box.maxY / extent.height))
+        return DetectedPerson(score: detection.score, box: box, keypoints: keypoints)
     }
 
     private static func resolveOutputIndices(

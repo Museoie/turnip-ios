@@ -11,25 +11,13 @@ struct PoseScoreCalibration: Equatable, Sendable {
     let engine: String
     let joints: [String: Curve]
 
-    private struct Payload: Decodable {
-        let schemaVersion: Int
-        let engine: String
-        let joints: [String: Curve]
-
-        enum CodingKeys: String, CodingKey {
-            case schemaVersion = "schema_version"
-            case engine
-            case joints
-        }
-    }
-
     init(engine: String, joints: [String: Curve]) {
         self.engine = engine
         self.joints = joints
     }
 
     init(json: Data) throws {
-        let payload = try JSONDecoder().decode(Payload.self, from: json)
+        let payload = try JSONDecoder().decode(PoseScoreCalibrationPayload.self, from: json)
         guard payload.schemaVersion == 1 else {
             throw PoseError.inferenceFailed(
                 "Unsupported calibration schema_version \(payload.schemaVersion)")
@@ -74,5 +62,17 @@ struct PoseScoreCalibration: Equatable, Sendable {
               let data = try? Data(contentsOf: url)
         else { return nil }
         return try? PoseScoreCalibration(json: data)
+    }
+}
+
+private struct PoseScoreCalibrationPayload: Decodable {
+    let schemaVersion: Int
+    let engine: String
+    let joints: [String: PoseScoreCalibration.Curve]
+
+    enum CodingKeys: String, CodingKey {
+        case schemaVersion = "schema_version"
+        case engine
+        case joints
     }
 }

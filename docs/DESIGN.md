@@ -47,7 +47,7 @@ The app is open source, and doubles as a **community labeling + continuous train
 
 Three public repos, Apache 2.0:
 
-- **`turnip-ios`** — Swift/SwiftUI iOS app. Bundles MoveNet MultiPose Lightning TFLite. Handles capture, on-device clip detection, preview UI, export, and (v2) contribution of pose-format keypoints + confirmed clips/labels to the backend training dataset (video never leaves the device).
+- **`turnip-ios`** — Swift/SwiftUI iOS app. Bundles RTMPose-t (`RTMDet-nano` + `RTMPose-t` TFLite float16 + isotonic score calibration; MoveNet MultiPose Lightning remains available behind `TURNIP_POSE_ENGINE=movenet`). Handles capture, on-device clip detection, preview UI, export, and (v2) contribution of pose-format keypoints + confirmed clips/labels to the backend training dataset (video never leaves the device).
 - **`turnip-farm`** — Bun + TypeScript + Postgres backend. Grows the labeled dataset. Serves pose-blob ingest, confirmed clip/label upserts, user accounts, moderation, quality scoring, dataset export for the training pipeline, and the trick-model manifest. No video anywhere in the stack.
 - **`turnip-ml`** — Python + TensorFlow training pipeline. Fetches the labeled pose dataset from turnip-farm, trains the trick-detection model (pose sequence → trick segments + names), evaluates on a held-out set, exports to Core ML, and publishes through the farm's model manifest endpoint that the app polls.
 
@@ -58,14 +58,13 @@ Polyrepo chosen over monorepo because open-source contributors typically only wa
 ### iOS app (`turnip-ios`)
 
 - **Language**: Swift + SwiftUI, min deployment target **iOS 16** (~98% device coverage as of 2026, drops the iOS 14/15 back-compat testing surface). iOS 17+ features (like `VNDetectHumanBodyPose3DRequest` for depth-aware 3D pose) would be feature-gated via `if #available(iOS 17)`; none of them is used yet.
-- **Pose engine**: MoveNet MultiPose Lightning (Apache 2.0, ~9.6 MB TFLite float16), at an input long side of 384. It finds up to six people per frame. Everyone is tracked across the take and steps 4-6 run per person, on the camera and on Processing alike; the pipeline can still follow only the most confident person in each frame, as the frame's one pose, which the detection evaluation scores ([`MULTI_PERSON.md`](MULTI_PERSON.md)). It replaced MoveNet Thunder (~7 MB TFLite int8; pretrained on Google's "Active" dataset of yoga/fitness/dance with high motion and self-occlusion, 84% joint accuracy on the ISBS 2024 gymnastics benchmark), the MVP pick, after scoring better than it on the labelled evaluation footage: 13 tricks caught, none partial, 1 missed and 1 false positive on the tripod videos against Thunder's 12, 1, 1 and 1, and a usable pose for a far athlete in 79% of trick-window samples against 46%. At a long side of 256 it missed all three of the far athlete's tricks. See "Model escalation ladder" below for the fallback path if empirical testing shows it underperforms.
-- **Runtime**: TensorFlow Lite iOS OR Core ML (via coremltools conversion of the TFLite → Core ML). Core ML is preferable for Neural Engine acceleration on A11+ devices.
+- **Pose engine**: `RTMPoseModel` (`rtmpose-t-256x192`, default) — top-down `RTMDet-nano` person detector (`320×320` BGR, ~2.1 MB TFLite float16) + `RTMPose-t` SimCC pose estimator (`256×192` RGB, ~6.7 MB TFLite float16) + Phase 0 LOVO isotonic score calibration (`calibration_rtmpose_t.json`), published on `hoiekim/turnip-ml` release `pose-models-v1`. It replaced MoveNet MultiPose Lightning (~9.6 MB TFLite float16; still available behind `TURNIP_POSE_ENGINE=movenet`) after raising usable pose inside trick windows from 84% to 97% (cutting nobody-in-tricks dropouts from 16% to 3% and catching both single-athlete tricks MoveNet missed). Everyone detected (up to 6 per frame) is tracked across the take and steps 4-6 run per person, on the camera and on Processing alike; the pipeline can still follow only the most confident person in each frame, as the frame's one pose, which the detection evaluation scores ([`MULTI_PERSON.md`](MULTI_PERSON.md)).
+- **Runtime**: TensorFlow Lite iOS (shared TFLite float16 weights / float32 I/O artifacts with `turnip-android`).
 - **Pipeline** (per input video):
   1. Decode frames at native fps, applying the track's rotation transform
   2. Sample ~10 frames/sec of footage — stride derived from the track's nominal frame rate
-     (3 at 30 fps, 24 at 240 fps slo-mo) — scaling each kept frame straight to the model's own
-     input, sized to the frame's own aspect (a long side of 384, the short side rounded up to a
-     multiple of 32), letterboxed so the frame's aspect ratio survives
+     (3 at 30 fps, 24 at 240 fps slo-mo) — top-left letterboxing each kept frame to `320×320` for
+     `RTMDet-nano` and cropping each detected person to `256×192` for `RTMPose-t`
   3. Run pose detection on each kept frame
   4. Motion signal = whole-body speed between consecutive frames, in torso lengths per second, median-smoothed
   5. Peak detection against the athlete's own activity level, sustained ≥ 300 ms → list of trick windows, each with a confidence (`1 − speed floor / the burst's peak speed`; with a trick model, its segment score) that only Clip List's filter reads

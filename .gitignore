@@ -75,8 +75,9 @@ vendor/bundle
 *.xcworkspace/
 Pods/
 
-# MoveNet MultiPose model binary — see Turnip/Models/README.md
+# Bundled pose model binaries and calibration tables — see Turnip/Models/README.md
 Turnip/Models/*.tflite
+Turnip/Models/calibration_*.json
 
 DerivedData/
 *.xcuserstate

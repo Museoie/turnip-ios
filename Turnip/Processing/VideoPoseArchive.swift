@@ -112,9 +112,9 @@ struct VideoPoseArchive: Sendable {
     /// version (`PoseFrameStore`) don't already say, such as a new normalization of the keypoints.
     private static let version = 1
 
-    /// The pose model, and the input size it ran at, that every entry kept now was scored by:
-    /// one scored by another reads as none.
-    private static let poseModel = "movenet-multipose-lightning-\(MoveNetMultiPoseModel.inputLongSide)"
+    /// The active pose engine identifier that every entry kept now was scored by:
+    /// one scored by another engine reads as none.
+    private static var poseModel: String { PoseEngineLoader.activeEngineIdentifier }
 
     private static let logger = Logger(subsystem: "com.hoiekim.turnip", category: "VideoPoseArchive")
 

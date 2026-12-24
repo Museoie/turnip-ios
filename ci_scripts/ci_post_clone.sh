@@ -82,45 +82,61 @@ install_ruby() {
   echo "[ci_post_clone] using $(ruby --version), bundler $(bundle --version)"
 }
 
-# Xcode Cloud clones the bare repo and movenet_multipose_lightning_float16.tflite
-# is gitignored (see Turnip/Models/README.md), so without this step the archived
-# app ships with no model and pose analysis fails on TestFlight with
-# "MoveNet MultiPose model not found". DESIGN.md's bundle-vs-OTA
-# decision says the model ships inside the app bundle, so a file that fails to
-# download or verify must fail the build here, loudly — never ship a TestFlight
-# build that can't run pose inference.
+# Xcode Cloud clones the bare repo and the RTMPose artifacts in Turnip/Models/
+# are gitignored (see Turnip/Models/README.md), so without this step the
+# archived app ships with no pose models and pose analysis fails on TestFlight.
+# DESIGN.md's bundle-vs-OTA decision says the pose models ship inside the app
+# bundle, so any file that fails to download or verify must fail the build here,
+# loudly — never ship a TestFlight build that can't run pose inference.
 #
-# The SHA-256 is recorded in Turnip/Models/README.md and pins the exact bytes
-# the app loads: TFHub serves the raw .tflite behind a redirect, curl follows
-# it, and shasum verifies what actually landed on disk. Keep the URL and the
-# checksum in sync with the README — they are the same file.
-download_model() {
-  local target="Turnip/Models/movenet_multipose_lightning_float16.tflite"
-  local sha256="d4489f89e6bd6777a8b9a1a16189832131f84ff90d82fae729e670b84d7948dd"
+# The SHA-256 checksums are recorded in Turnip/Models/README.md and pin the
+# exact bytes from the hoiekim/turnip-ml `pose-models-v1` GitHub Release.
+download_verified() {
+  local target="$1"
+  local sha256="$2"
+  local url="$3"
+  local name
+  name="$(basename "$target")"
   if [ -f "$target" ] \
     && echo "${sha256}  ${target}" | shasum -a 256 --check --status -; then
-    echo "[ci_post_clone] model already present and checksum-verified, skipping download"
+    echo "[ci_post_clone] ${name} already present and checksum-verified, skipping download"
     return 0
   fi
   local workdir
   workdir="$(mktemp -d)"
   # --fail so an HTTP error page is never written to disk as if it were the
-  # model; --retry for transient network failures on the CI VM. The shasum
+  # artifact; --retry for transient network failures on the CI VM. The shasum
   # check fails the build under `set -euo pipefail` rather than letting a
   # wrong or truncated file through.
   curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
-    --output "$workdir/movenet_multipose_lightning_float16.tflite" \
-    "https://tfhub.dev/google/lite-model/movenet/multipose/lightning/tflite/float16/1?lite-format=tflite"
-  echo "${sha256}  ${workdir}/movenet_multipose_lightning_float16.tflite" | shasum -a 256 --check -
-  mv "$workdir/movenet_multipose_lightning_float16.tflite" "$target"
+    --output "$workdir/$name" \
+    "$url"
+  echo "${sha256}  ${workdir}/${name}" | shasum -a 256 --check -
+  mv "$workdir/$name" "$target"
   rmdir "$workdir"
+}
+
+download_models() {
+  local base_url="https://github.com/hoiekim/turnip-ml/releases/download/pose-models-v1"
+  download_verified \
+    "Turnip/Models/rtmdet_nano_person_fp16.tflite" \
+    "0677087112339a07da318313724993433fa02b82d5dcf25ee5cbb4e32fa615fa" \
+    "${base_url}/rtmdet_nano_person_fp16.tflite"
+  download_verified \
+    "Turnip/Models/rtmpose_t_256x192_fp16.tflite" \
+    "6367badd7ff3897ac5dea634896cedd0f24ef3bfbe6a360bc53b31b54cfc1a4f" \
+    "${base_url}/rtmpose_t_256x192_fp16.tflite"
+  download_verified \
+    "Turnip/Models/calibration_rtmpose_t.json" \
+    "d623e3e6c8f60fdda1895a929c77793b0c03a80e539ad64abebfaa061d0c235f" \
+    "${base_url}/calibration_rtmpose_t.json"
 }
 
 step "install swiftlint" install_swiftlint
 # --strict matches ci.yml: warnings fail the run here too, so Xcode Cloud and
 # Actions agree on the gate. Lint needs no generated project, so it runs first.
 step "swiftlint lint --strict" swiftlint lint --strict
-step "download movenet model" download_model
+step "download rtmpose models" download_models
 step "install xcodegen" install_xcodegen
 step "xcodegen generate" xcodegen generate
 step "install ruby (homebrew)" install_ruby

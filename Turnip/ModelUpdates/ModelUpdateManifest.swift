@@ -75,22 +75,47 @@ struct ModelUpdateManifest: Sendable {
     }
 }
 
-/// The manifest fields the update acts on, under the farm's keys.
-private struct ManifestFields: Decodable {
-    struct InputDesc: Decodable {
-        let poseEngine: [String]?
+/// Subset of `input_desc` read by the update client.
+private struct ManifestInputDesc: Decodable {
+    let poseEngine: [String]?
 
-        enum CodingKeys: String, CodingKey {
-            case poseEngine = "pose_engine"
-        }
+    enum CodingKeys: String, CodingKey {
+        case poseEngine = "pose_engine"
     }
 
+    init(from decoder: Decoder) throws {
+        if let container = try? decoder.container(keyedBy: CodingKeys.self) {
+            poseEngine = try container.decodeIfPresent([String].self, forKey: .poseEngine)
+            return
+        }
+        // turnip-farm may serve JSONB fields as JSON strings.
+        let single = try decoder.singleValueContainer()
+        if let rawString = try? single.decode(String.self),
+           let data = rawString.data(using: .utf8),
+           let parsed = try? JSONDecoder().decode(ManifestInputDescObject.self, from: data) {
+            poseEngine = parsed.poseEngine
+            return
+        }
+        poseEngine = nil
+    }
+}
+
+private struct ManifestInputDescObject: Decodable {
+    let poseEngine: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case poseEngine = "pose_engine"
+    }
+}
+
+/// The manifest fields the update acts on, under the farm's keys.
+private struct ManifestFields: Decodable {
     let version: ModelVersion
     let url: URL
     let sha256: String
     let byteSize: Int?
     let minClientVersion: String?
-    let inputDesc: InputDesc?
+    let inputDesc: ManifestInputDesc?
 
     enum CodingKeys: String, CodingKey {
         case version, url, sha256

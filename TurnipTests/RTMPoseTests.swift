@@ -91,10 +91,17 @@ final class RTMPoseTests: XCTestCase {
     func testPoseEngineLoaderAndRTMPoseShapeValidation() throws {
         XCTAssertEqual(
             PoseEngineLoader.resolveEngineIdentifier(environment: [:]),
-            MoveNetMultiPoseModel.engineIdentifier)
+            RTMPoseModel.engineIdentifier)
         XCTAssertEqual(
             PoseEngineLoader.resolveEngineIdentifier(environment: ["TURNIP_POSE_ENGINE": "rtmpose-t"]),
             RTMPoseModel.engineIdentifier)
+        XCTAssertEqual(
+            PoseEngineLoader.resolveEngineIdentifier(environment: ["TURNIP_POSE_ENGINE": "movenet"]),
+            MoveNetMultiPoseModel.engineIdentifier)
+        XCTAssertEqual(
+            PoseEngineLoader.resolveEngineIdentifier(
+                environment: ["TURNIP_POSE_ENGINE": MoveNetMultiPoseModel.engineIdentifier]),
+            MoveNetMultiPoseModel.engineIdentifier)
 
         try RTMPoseModel.validateShape(
             [1, 320, 320, 3], expected: RTMDetDecoder.expectedInputShape,
