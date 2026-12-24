@@ -73,6 +73,9 @@ jobs:
         run: swiftlint lint --strict --reporter github-actions-logging
 
   build-and-test:
+    # Gate build-and-test on lint so a lint or secret-scan failure fails CI
+    # immediately without burning macOS runner minutes.
+    needs: lint
     # GitHub's Xcode 27 image, the only one with Xcode 27. The macos-26 image
     # stops at Xcode 26.
     runs-on: xcode-27
