@@ -22,6 +22,9 @@ struct ModelUpdateManifest: Sendable {
     /// The oldest app version the model works with, as dotted numbers (`"0.2.0"`); `nil` when
     /// it works with all of them.
     let minClientVersion: String?
+    /// Pose engines the model was validated on (`input_desc.pose_engine`); `nil` on older
+    /// manifests that predate the field.
+    let poseEngines: [String]?
     /// The manifest exactly as the farm served it.
     let json: Data
 
@@ -38,6 +41,7 @@ struct ModelUpdateManifest: Sendable {
         sha256 = fields.sha256
         byteSize = fields.byteSize
         minClientVersion = fields.minClientVersion
+        poseEngines = fields.inputDesc?.poseEngine
         self.json = json
     }
 
@@ -55,6 +59,13 @@ struct ModelUpdateManifest: Sendable {
         return !padded(client).lexicographicallyPrecedes(padded(minimum))
     }
 
+    /// Whether this model was validated on `poseEngine` (`MODEL_CONTRACT.md` §1). When
+    /// `input_desc.pose_engine` is absent (pre-migration manifests), any engine is admitted.
+    func admits(poseEngine: String) -> Bool {
+        guard let poseEngines, !poseEngines.isEmpty else { return true }
+        return poseEngines.contains(poseEngine)
+    }
+
     private static func numericComponents(_ version: String) -> [Int]? {
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)
         let numbers = parts.compactMap { part in
@@ -66,15 +77,25 @@ struct ModelUpdateManifest: Sendable {
 
 /// The manifest fields the update acts on, under the farm's keys.
 private struct ManifestFields: Decodable {
+    struct InputDesc: Decodable {
+        let poseEngine: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case poseEngine = "pose_engine"
+        }
+    }
+
     let version: ModelVersion
     let url: URL
     let sha256: String
     let byteSize: Int?
     let minClientVersion: String?
+    let inputDesc: InputDesc?
 
     enum CodingKeys: String, CodingKey {
         case version, url, sha256
         case byteSize = "byte_size"
         case minClientVersion = "min_client_version"
+        case inputDesc = "input_desc"
     }
 }

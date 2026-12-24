@@ -40,6 +40,8 @@ actor ModelUpdateService<Client: ModelUpdateClient> {
     /// The app's `CFBundleShortVersionString`, held against each manifest's
     /// `min_client_version`.
     private let clientVersion: String?
+    /// The active pose engine identifier, held against `input_desc.pose_engine`.
+    private let poseEngine: String
 
     /// The failure from the most recent check, or `nil` when the last check
     /// succeeded or was a no-op. Typed as `ModelUpdateError` (not `Error`)
@@ -53,11 +55,18 @@ actor ModelUpdateService<Client: ModelUpdateClient> {
     /// caller is suppressed rather than queued.
     private var isChecking = false
 
-    init(baseURL: URL?, client: Client, store: ModelUpdateStore, clientVersion: String?) {
+    init(
+        baseURL: URL?,
+        client: Client,
+        store: ModelUpdateStore,
+        clientVersion: String?,
+        poseEngine: String = PoseEngineLoader.activeEngineIdentifier
+    ) {
         self.baseURL = baseURL
         self.client = client
         self.store = store
         self.clientVersion = clientVersion
+        self.poseEngine = poseEngine
     }
 
     func checkForUpdates() async {
@@ -138,6 +147,13 @@ actor ModelUpdateService<Client: ModelUpdateClient> {
             let minimum = manifest.minClientVersion ?? ""
             Self.logger.notice(
                 "Skipped trick model \(version, privacy: .public): needs app \(minimum, privacy: .public)")
+            return false
+        }
+        guard manifest.admits(poseEngine: poseEngine) else {
+            let version = manifest.version.rawValue
+            let engine = poseEngine
+            Self.logger.notice(
+                "Skipped trick model \(version, privacy: .public): incompatible with \(engine, privacy: .public)")
             return false
         }
         return true
