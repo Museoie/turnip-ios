@@ -21,8 +21,8 @@ enum RTMDetDecoder {
     static let expectedScoresShape = [1, anchorCount, 1]
 
     /// ImageNet BGR mean/std used by OpenMMLab `RTMDet-nano` (`PoseModels/spike/pose_engines.py`).
-    static let meanBGR: (Float, Float, Float) = (103.53, 116.28, 123.675)
-    static let stdBGR: (Float, Float, Float) = (57.375, 57.12, 58.395)
+    static let meanBGR: [Float] = [103.53, 116.28, 123.675]
+    static let stdBGR: [Float] = [57.375, 57.12, 58.395]
 
     static let defaultScoreThreshold: Float = 0.3
     static let nmsIoUThreshold: Float = 0.6
@@ -55,18 +55,18 @@ enum RTMDetDecoder {
         let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
         let bgra = baseAddress.assumingMemoryBound(to: UInt8.self)
         var floats = [Float](repeating: 0, count: inputSize * inputSize * 3)
-        let invStdB = 1.0 / stdBGR.0
-        let invStdG = 1.0 / stdBGR.1
-        let invStdR = 1.0 / stdBGR.2
+        let invStdB = 1.0 / stdBGR[0]
+        let invStdG = 1.0 / stdBGR[1]
+        let invStdR = 1.0 / stdBGR[2]
 
         for row in 0..<inputSize {
             let rowStart = row * bytesPerRow
             for col in 0..<inputSize {
                 let pixel = rowStart + col * 4
                 let out = (row * inputSize + col) * 3
-                floats[out] = (Float(bgra[pixel]) - meanBGR.0) * invStdB
-                floats[out + 1] = (Float(bgra[pixel + 1]) - meanBGR.1) * invStdG
-                floats[out + 2] = (Float(bgra[pixel + 2]) - meanBGR.2) * invStdR
+                floats[out] = (Float(bgra[pixel]) - meanBGR[0]) * invStdB
+                floats[out + 1] = (Float(bgra[pixel + 1]) - meanBGR[1]) * invStdG
+                floats[out + 2] = (Float(bgra[pixel + 2]) - meanBGR[2]) * invStdR
             }
         }
         return floats.withUnsafeBufferPointer { Data(buffer: $0) }

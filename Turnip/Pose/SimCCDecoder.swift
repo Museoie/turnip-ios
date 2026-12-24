@@ -24,8 +24,8 @@ enum SimCCDecoder {
     static let expectedSimCCYShape = [1, keypointCount, simccYBins]
 
     /// ImageNet RGB mean/std used by OpenMMLab `RTMPose` (`PoseModels/spike/pose_engines.py`).
-    static let meanRGB: (Float, Float, Float) = (123.675, 116.28, 103.53)
-    static let stdRGB: (Float, Float, Float) = (58.395, 57.12, 57.375)
+    static let meanRGB: [Float] = [123.675, 116.28, 103.53]
+    static let stdRGB: [Float] = [58.395, 57.12, 57.375]
 
     /// Grows `box` by `padding` and expands the narrower side to match the model's `width / height`
     /// aspect ratio (`mmpose` `TopDownGetBboxCenterScale` + `TopDownAffine`).
@@ -81,18 +81,18 @@ enum SimCCDecoder {
         let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
         let bgra = baseAddress.assumingMemoryBound(to: UInt8.self)
         var floats = [Float](repeating: 0, count: inputWidth * inputHeight * 3)
-        let invStdR = 1.0 / stdRGB.0
-        let invStdG = 1.0 / stdRGB.1
-        let invStdB = 1.0 / stdRGB.2
+        let invStdR = 1.0 / stdRGB[0]
+        let invStdG = 1.0 / stdRGB[1]
+        let invStdB = 1.0 / stdRGB[2]
 
         for row in 0..<inputHeight {
             let rowStart = row * bytesPerRow
             for col in 0..<inputWidth {
                 let pixel = rowStart + col * 4
                 let out = (row * inputWidth + col) * 3
-                floats[out] = (Float(bgra[pixel + 2]) - meanRGB.0) * invStdR
-                floats[out + 1] = (Float(bgra[pixel + 1]) - meanRGB.1) * invStdG
-                floats[out + 2] = (Float(bgra[pixel]) - meanRGB.2) * invStdB
+                floats[out] = (Float(bgra[pixel + 2]) - meanRGB[0]) * invStdR
+                floats[out + 1] = (Float(bgra[pixel + 1]) - meanRGB[1]) * invStdG
+                floats[out + 2] = (Float(bgra[pixel]) - meanRGB[2]) * invStdB
             }
         }
         return floats.withUnsafeBufferPointer { Data(buffer: $0) }
