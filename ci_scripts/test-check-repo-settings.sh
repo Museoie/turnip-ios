@@ -56,7 +56,7 @@ new_case() { # -> echoes a fixture directory
   echo '{"default_branch":"main"}' >"$dir/repos_owner_name.json"
   cat >"$dir/repos_owner_name_rules_branches_main.json" <<'JSON'
 [{"type":"required_status_checks",
-  "parameters":{"required_status_checks":[{"context":"build-and-test"}]}}]
+  "parameters":{"required_status_checks":[{"context":"lint"},{"context":"build-and-test"}]}}]
 JSON
   echo '{"enabled":true}' >"$dir/repos_owner_name_private-vulnerability-reporting.json"
   # No security_and_analysis by default: that is what every non-admin caller
@@ -172,7 +172,16 @@ d=$(new_case)
 admin_scanning "$d" enabled enabled
 echo '[]' >"$d/repos_owner_name_rules_branches_main.json"
 expect "a branch with no required status check is still drift" \
-  "$d" 1 "no rule on \`main\` requires \`build-and-test\`"
+  "$d" 1 "no rule on \`main\` requires: \`lint build-and-test\`"
+
+d=$(new_case)
+admin_scanning "$d" enabled enabled
+cat >"$d/repos_owner_name_rules_branches_main.json" <<'JSON'
+[{"type":"required_status_checks",
+  "parameters":{"required_status_checks":[{"context":"build-and-test"}]}}]
+JSON
+expect "a branch requiring build-and-test without lint is drift" \
+  "$d" 1 "no rule on \`main\` requires: \`lint\`"
 
 d=$(new_case)
 admin_scanning "$d" enabled enabled

@@ -131,14 +131,17 @@ too, and re-run `xcodegen generate` to confirm the emitted project still opens.
 
 ### Bumping SwiftLint
 
-`VERSION` and `SHA256` in `ci_scripts/install-swiftlint.sh` are the only copies
-CI reads. Regenerate the checksum from the asset the new release publishes,
-since the version in the URL pins a name and the checksum pins the bytes:
+`VERSION` and the three `SHA256_*` values (`SHA256_DARWIN`, `SHA256_LINUX_AMD64`,
+`SHA256_LINUX_ARM64`) in `ci_scripts/install-swiftlint.sh` are the only copies CI
+reads. Regenerate every checksum from the assets the new release publishes, since
+the version in the URL pins a name and the checksums pin the bytes:
 
 ```
-curl -fsSL -o /tmp/swiftlint.zip \
-  https://github.com/realm/SwiftLint/releases/download/<version>/portable_swiftlint.zip
-shasum -a 256 /tmp/swiftlint.zip
+for asset in portable_swiftlint.zip swiftlint_linux_amd64.zip swiftlint_linux_arm64.zip; do
+  curl -fsSL -o "/tmp/$asset" \
+    "https://github.com/realm/SwiftLint/releases/download/<version>/$asset"
+  shasum -a 256 "/tmp/$asset"
+done
 ```
 
 `swiftlint lint --strict` is a hard merge gate, so install the new version
@@ -146,12 +149,13 @@ locally and confirm the repo still lints clean before pushing the bump.
 
 ### Bumping gitleaks
 
-`VERSION` and both `SHA256_*` values in `ci_scripts/install-gitleaks.sh` are the
+`VERSION` and all four `SHA256_*` values (`SHA256_DARWIN_ARM64`, `SHA256_DARWIN_X64`,
+`SHA256_LINUX_X64`, `SHA256_LINUX_ARM64`) in `ci_scripts/install-gitleaks.sh` are the
 only copies CI reads. gitleaks publishes one archive per platform, so each
-architecture has its own checksum and both belong to the same version:
+architecture has its own checksum and all four belong to the same version:
 
 ```
-for asset in darwin_arm64 darwin_x64; do
+for asset in darwin_arm64 darwin_x64 linux_x64 linux_arm64; do
   curl -fsSL -o "/tmp/gitleaks_$asset.tar.gz" \
     "https://github.com/gitleaks/gitleaks/releases/download/v<version>/gitleaks_<version>_$asset.tar.gz"
   shasum -a 256 "/tmp/gitleaks_$asset.tar.gz"
@@ -205,8 +209,8 @@ The copy, the `Podfile` and `Podfile.lock` are committed; they change together.
   PR's test plan regardless, since CI doesn't cover UI/manual testing
 - Be responsive to review feedback — if a thread goes quiet, a ping is fine
 
-The setting behind *CI must pass before merge* — a required `build-and-test`
-check on `main` — is repository configuration rather than a file, as is the
+The setting behind *CI must pass before merge* — required `lint` and
+`build-and-test` checks on `main` — is repository configuration rather than a file, as is the
 private reporting route [`SECURITY.md`](SECURITY.md) offers alongside email,
 and as are secret scanning and its push protection. None of them shows up in a
 diff, so
@@ -277,19 +281,19 @@ both sides of a detector change.
 
 ## Lint
 
-SwiftLint runs in CI on every PR (the `build-and-test` job's `Lint` step —
-see `.github/workflows/ci.yml`) and as a step of Xcode Cloud's
-`ci_scripts/ci_post_clone.sh`. It is a hard gate: both pipelines run
-`swiftlint lint --strict`, so warnings fail the run too.
+SwiftLint runs in CI on every PR (the fast `lint` job on `ubuntu-24.04` —
+see `.github/workflows/ci.yml`, which also gates `build-and-test`) and as a
+step of Xcode Cloud's `ci_scripts/ci_post_clone.sh`. It is a hard gate: both
+pipelines run `swiftlint lint --strict`, so warnings fail the run too.
 
 - **Pinned — the version lives in `ci_scripts/install-swiftlint.sh` only.**
-  Both CI pipelines install SwiftLint from the versioned
-  `portable_swiftlint.zip` release archive via that script (SHA-256-verified,
-  no sudo — the same pattern as the XcodeGen pin). The script is the single
-  source of truth for both the version and its checksum, so a future bump
-  edits one file and the docs can't drift. Don't `brew install swiftlint`:
-  Homebrew only bottles the latest formula, so the version you lint with
-  locally would drift from what CI runs.
+  Both CI pipelines install SwiftLint from the versioned release archives
+  (`portable_swiftlint.zip` on macOS, `swiftlint_linux_*.zip` on Linux) via
+  that script (SHA-256-verified, no sudo — the same pattern as the XcodeGen
+  pin). The script is the single source of truth for both the version and its
+  checksums, so a future bump edits one file and the docs can't drift. Don't
+  `brew install swiftlint`: Homebrew only bottles the latest formula, so the
+  version you lint with locally would drift from what CI runs.
 - **Config lives in `.swiftlint.yml`** at the repo root — the default rule set
   plus a few documented opt-outs (rules that fight SwiftUI views, and short
   geometry names like `x`/`y`/`dx`/`dy`). Each opt-out records why it exists;

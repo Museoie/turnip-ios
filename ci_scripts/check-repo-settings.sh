@@ -20,7 +20,7 @@ set -eu
 # never has to choose between reading an unanswered question as clean and
 # having no route from drifted back to resolved.
 
-required_check=build-and-test
+required_checks="lint build-and-test"
 
 fail() {
   echo "check-repo-settings: $*" >&2
@@ -92,21 +92,26 @@ echo "Every setting below is configured outside this repository, where no diff"
 echo "and no review can see it."
 echo
 
-case " $required_contexts " in
-  *" $required_check "*)
-    echo "- **Required status check** — \`$branch\` requires \`$required_check\` to pass,"
-    echo "  as \`CONTRIBUTING.md\` says under *Review process*."
-    ;;
-  *)
-    drifted=1
-    echo "- **Required status check** — \`CONTRIBUTING.md\` says CI must pass before"
-    echo "  merge, but no rule on \`$branch\` requires \`$required_check\`. A pull request"
-    echo "  whose run is red, cancelled, or never started is mergeable on one approval;"
-    echo "  a check that never started reads as nothing blocking rather than as a"
-    echo "  failure. Fix under *Settings, Rules*: edit the ruleset covering \`$branch\`,"
-    echo "  turn on *Require status checks to pass*, and add \`$required_check\`."
-    ;;
-esac
+missing_checks=""
+for check in $required_checks; do
+  case " $required_contexts " in
+    *" $check "*) ;;
+    *) missing_checks="${missing_checks:+$missing_checks }$check" ;;
+  esac
+done
+
+if [ -z "$missing_checks" ]; then
+  echo "- **Required status checks** — \`$branch\` requires \`lint\` and \`build-and-test\`"
+  echo "  to pass, as \`CONTRIBUTING.md\` says under *Review process*."
+else
+  drifted=1
+  echo "- **Required status checks** — \`CONTRIBUTING.md\` says CI must pass before"
+  echo "  merge, but no rule on \`$branch\` requires: \`$missing_checks\`. A pull request"
+  echo "  whose run is red, cancelled, or never started is mergeable on one approval;"
+  echo "  a check that never started reads as nothing blocking rather than as a"
+  echo "  failure. Fix under *Settings, Rules*: edit the ruleset covering \`$branch\`,"
+  echo "  turn on *Require status checks to pass*, and add each missing check."
+fi
 
 if [ "$private_reporting" = enabled ]; then
   echo "- **Private vulnerability reporting** — enabled, so the alternative to email"

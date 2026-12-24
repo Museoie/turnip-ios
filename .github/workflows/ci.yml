@@ -16,13 +16,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-test:
-    # GitHub's Xcode 27 image, the only one with Xcode 27. The macos-26 image
-    # stops at Xcode 26.
-    runs-on: xcode-27
-    env:
-      BUNDLE_PATH: vendor/bundle
-
+  # Fast static gate on Linux: runs in seconds on every push without waiting on
+  # the xcode-27 runner queue, and can be required independently in protect_main.
+  lint:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,25 +46,9 @@ jobs:
 
       # Prose in CONTRIBUTING.md names every directory under Turnip/, and
       # nothing ties that sentence to the tree — adding a directory renames
-      # nothing and breaks no build, so a stale list stays green. Runs before
-      # the Xcode steps so drift costs seconds rather than a full build.
+      # nothing and breaks no build, so a stale list stays green.
       - name: Check the documented directory list against the tree
         run: ci_scripts/check-directory-list.sh
-
-      # A build that calls a required-reason API without declaring its category
-      # in PrivacyInfo.xcprivacy is rejected at upload with ITMS-91053. Nothing
-      # else here would catch it: CI never produces a distribution archive, so
-      # the manifest is never submitted for validation and the first observation
-      # would be the first TestFlight upload. Runs before the Xcode steps so the
-      # answer costs seconds rather than a full build.
-      - name: Check the privacy manifest against the required-reason APIs in use
-        run: ci_scripts/check-privacy-manifest.sh
-
-      # The gate above fails open on a typo: a misspelled pattern leaves the
-      # API unmatched and still prints that every referenced category is
-      # declared, so the build stays green on the violation it exists to stop.
-      - name: Test the privacy-manifest check
-        run: ci_scripts/test-check-privacy-manifest.sh
 
       # A gate that never fails is indistinguishable from no gate, so the scan
       # above is itself exercised against a planted credential.
@@ -79,6 +60,42 @@ jobs:
       # a live repository cannot be made to produce on demand.
       - name: Test the repository-settings check
         run: ci_scripts/test-check-repo-settings.sh
+
+      # SwiftLint is pinned the way XcodeGen is: a versioned release archive
+      # into $HOME/.local with no sudo, verified by SHA-256 (see
+      # ci_scripts/install-swiftlint.sh).
+      - name: Install SwiftLint
+        run: |
+          ci_scripts/install-swiftlint.sh "$HOME/.local"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Lint
+        run: swiftlint lint --strict --reporter github-actions-logging
+
+  build-and-test:
+    # Gate build-and-test on lint so a lint or secret-scan failure fails CI
+    # immediately without burning macOS runner minutes.
+    needs: lint
+    # GitHub's Xcode 27 image, the only one with Xcode 27. The macos-26 image
+    # stops at Xcode 26.
+    runs-on: xcode-27
+    env:
+      BUNDLE_PATH: vendor/bundle
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A build that calls a required-reason API without declaring its category
+      # in PrivacyInfo.xcprivacy is rejected at upload with ITMS-91053. Uses
+      # macOS plutil, so it runs on the macOS job before the Xcode steps.
+      - name: Check the privacy manifest against the required-reason APIs in use
+        run: ci_scripts/check-privacy-manifest.sh
+
+      # The gate above fails open on a typo: a misspelled pattern leaves the
+      # API unmatched and still prints that every referenced category is
+      # declared, so the build stays green on the violation it exists to stop.
+      - name: Test the privacy-manifest check
+        run: ci_scripts/test-check-privacy-manifest.sh
 
       - name: Cache CocoaPods
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -133,18 +150,6 @@ jobs:
         run: |
           ci_scripts/install-xcodegen.sh "$HOME/.local"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      # SwiftLint is pinned the way XcodeGen is: a versioned release archive
-      # into $HOME/.local with no sudo, verified by SHA-256 (see
-      # ci_scripts/install-swiftlint.sh). A floating `brew install swiftlint`
-      # would make the CI result depend on the runner image's package index.
-      - name: Install SwiftLint
-        run: |
-          ci_scripts/install-swiftlint.sh "$HOME/.local"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Lint
-        run: swiftlint lint --strict --reporter github-actions-logging
 
       - name: Generate Xcode project
         run: xcodegen generate
