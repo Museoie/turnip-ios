@@ -292,6 +292,7 @@ struct SourceRegistrationRequest: Encodable, Equatable {
     /// The as-sent analysis rate, which the blob's header also carries.
     let sampleRate: Double
     let keypointFormat = "tkp1"
+    var poseEngine: String = PoseEngineLoader.activeEngineIdentifier
     /// Filled in by `FarmClient.registerSource` as it sends; left out of the body when `nil`.
     var storefrontCountry: String?
 
@@ -301,6 +302,7 @@ struct SourceRegistrationRequest: Encodable, Equatable {
         case frameCount = "frame_count"
         case sampleRate = "sample_rate"
         case keypointFormat = "keypoint_format"
+        case poseEngine = "pose_engine"
         case storefrontCountry = "storefront_country"
     }
 }
