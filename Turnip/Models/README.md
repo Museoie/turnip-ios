@@ -1,85 +1,75 @@
 # Models
 
-The app expects a MoveNet MultiPose Lightning model file here, named exactly:
+The default on-device pose engine (`RTMPoseModel`, `rtmpose-t-256x192`) expects three files here:
 
 ```
-movenet_multipose_lightning_float16.tflite
+rtmdet_nano_person_fp16.tflite
+rtmpose_t_256x192_fp16.tflite
+calibration_rtmpose_t.json
 ```
 
-This file is **not committed to the repo** (see the root `.gitignore`) — it's a ~9.6 MB binary
-ML artifact. Release builds (Xcode Cloud → TestFlight) download and checksum-verify it in
-`ci_scripts/ci_post_clone.sh`, so it is always inside the archived app bundle. For local
-development, fetch it yourself with the steps below. The app builds and runs without it,
-but nothing pose-related works: the camera records without live pose (it logs the load
-failure under the `LivePose` category and every take goes through Processing), and
-Processing's analysis fails with a "model not found" error.
+These files are **not committed to the repo** (see the root `.gitignore`). Release builds
+(Xcode Cloud → TestFlight) download and checksum-verify them in `ci_scripts/ci_post_clone.sh`,
+so they are always inside the archived app bundle. For local development, fetch them with the
+commands below. The app builds and runs without them, but nothing pose-related works: the camera
+records without live pose (it logs the load failure under the `LivePose` category and every take
+goes through Processing), and Processing's analysis fails with a model-not-found error.
 
-Every file in this folder is copied into the app bundle ("Why a folder reference", below). A
-`movenet_thunder_int8.tflite` left over from before the app used MultiPose is bundled too and
-never loaded, so delete it.
+Every file in this folder is copied into the app bundle ("Why a folder reference", below). Delete
+old `movenet_multipose_lightning_float16.tflite` or `movenet_thunder_int8.tflite` files if you do
+not need the `TURNIP_POSE_ENGINE=movenet` fallback.
 
-## Getting the file
+## Getting the files
 
-The model is the TF Lite float16 build of `google/movenet/multipose/lightning/1`, published
-under **Apache 2.0**, which is the licensing `docs/DESIGN.md` assumes when it bundles the
-weights. Download it from TF Hub — no account needed, and the URL serves the raw `.tflite`
-directly. From the repo root:
+The models are float16-weight, float32-I/O TFLite exports of OpenMMLab `RTMDet-nano` (person
+detector, `320×320` BGR) and `RTMPose-t` (`256×192` RGB SimCC, `body7`), plus the Phase 0 LOVO
+isotonic score calibration table, published on the `hoiekim/turnip-ml` **`pose-models-v1`**
+GitHub Release (see `turnip-ml/PoseModels/export/README.md` for reproducible export steps).
 
-```
-$ curl -L -o Turnip/Models/movenet_multipose_lightning_float16.tflite \
-    "https://tfhub.dev/google/lite-model/movenet/multipose/lightning/tflite/float16/1?lite-format=tflite"
-$ shasum -a 256 Turnip/Models/movenet_multipose_lightning_float16.tflite
-```
+From the repo root:
 
-The second command must print the checksum recorded below.
-
-Provenance last checked **2026-10-21**: the TF Hub URL serves bytes matching the checksum
-below, and Kaggle's model API (`https://www.kaggle.com/api/v1/models/google/movenet/get`)
-lists the `multipose-lightning-tflite-float16` instance under Apache 2.0.
-
-## Checking you got the right file
-
-Two checks cover this, and they catch different wrong files.
-
-### The checksum and byte count
-
-```
-$ shasum -a 256 Turnip/Models/movenet_multipose_lightning_float16.tflite
-d4489f89e6bd6777a8b9a1a16189832131f84ff90d82fae729e670b84d7948dd
+```sh
+BASE_URL="https://github.com/hoiekim/turnip-ml/releases/download/pose-models-v1"
+curl -fL -o Turnip/Models/rtmdet_nano_person_fp16.tflite "$BASE_URL/rtmdet_nano_person_fp16.tflite"
+curl -fL -o Turnip/Models/rtmpose_t_256x192_fp16.tflite "$BASE_URL/rtmpose_t_256x192_fp16.tflite"
+curl -fL -o Turnip/Models/calibration_rtmpose_t.json "$BASE_URL/calibration_rtmpose_t.json"
+shasum -a 256 \
+  Turnip/Models/rtmdet_nano_person_fp16.tflite \
+  Turnip/Models/rtmpose_t_256x192_fp16.tflite \
+  Turnip/Models/calibration_rtmpose_t.json
 ```
 
-The file is **9,585,276 bytes**. Its input tensor is uint8 with its height and width left open
-(`[1, -1, -1, 3]`; it reads `[1, 1, 1, 3]` until resized), and its output tensor is
-`[1, 6, 56]` float32: up to six people, each 17 keypoints of (y, x, score), then a box and the
-person's score. `PoseInputPreparer` sizes each frame's input to the frame's own aspect, a long
-side of 384 with the short side rounded up to a multiple of 32, and `MoveNetMultiPoseModel`
-resizes the interpreter to match; `DetectedPerson.parse` reads the output.
+## Checking you got the right files
 
-If the checksum disagrees, you have a different artifact. The likely candidates are the
-neighbouring MoveNet builds, which are single-pose:
+### Checksums and byte counts
 
-| Instance | Bytes | Input tensor | Output tensor |
-| --- | --- | --- | --- |
-| `multipose-lightning-tflite-float16` (this one) | 9,585,276 | `[1, -1, -1, 3]` uint8 | `[1, 6, 56]` float32 |
-| `singlepose-thunder-tflite-int8` | 7,126,768 | `[1, 256, 256, 3]` uint8 | `[1, 1, 17, 3]` float32 |
-| `singlepose-thunder-tflite-float16` | 12,584,128 | `[1, 256, 256, 3]` uint8 | `[1, 1, 17, 3]` float32 |
-| `singlepose-lightning-tflite-int8` | 2,894,840 | `[1, 192, 192, 3]` uint8 | `[1, 1, 17, 3]` float32 |
+| File | Bytes | SHA-256 | Input tensor | Output tensors |
+| --- | ---: | --- | --- | --- |
+| `rtmdet_nano_person_fp16.tflite` | 2,129,976 | `0677087112339a07da318313724993433fa02b82d5dcf25ee5cbb4e32fa615fa` | `[1, 320, 320, 3]` float32 | `[1, 2100, 4]` boxes, `[1, 2100, 1]` scores |
+| `rtmpose_t_256x192_fp16.tflite` | 6,723,704 | `6367badd7ff3897ac5dea634896cedd0f24ef3bfbe6a360bc53b31b54cfc1a4f` | `[1, 256, 192, 3]` float32 | `[1, 17, 384]` `simcc_x`, `[1, 17, 512]` `simcc_y` |
+| `calibration_rtmpose_t.json` | 10,810 | `d623e3e6c8f60fdda1895a929c77793b0c03a80e539ad64abebfaa061d0c235f` | — | Per-joint piecewise-linear calibration |
 
-(The tensor shapes are read out of the files themselves.)
+### Load-time checks
 
-### The load-time check
+`RTMPoseModel.load()` allocates both interpreters and validates every input and output tensor
+shape (rejecting mismatched files with a visible error naming both shapes). `calibration_rtmpose_t.json`
+is optional at runtime; if present, it maps SimCC peak scores onto MoveNet-comparable `[0, 1]`
+confidences so downstream visibility thresholds stay calibrated.
 
-`MoveNetMultiPoseModel` resizes the bundled file's input to 384×384 at load, allocates it, and
-rejects anything whose output isn't `[1, 6, 56]`, with a visible error naming both shapes. A
-single-pose build takes the same resize and allocates without complaint, so the output shape
-is what catches it: if Processing's analysis fails with an output-shape error, the file is a
-single-pose MoveNet — go back to the download step. If it fails with a data-type error like
-"Model input wants Float32, the frame packing writes uInt8", the file wants float input — also
-go back.
+## Optional MoveNet fallback (`TURNIP_POSE_ENGINE=movenet`)
+
+`MoveNetMultiPoseModel` remains available behind `TURNIP_POSE_ENGINE=movenet` for side-by-side
+benchmarking. If you run with that environment variable, place `movenet_multipose_lightning_float16.tflite`
+here as well:
+
+```sh
+curl -fL -o Turnip/Models/movenet_multipose_lightning_float16.tflite \
+  "https://tfhub.dev/google/lite-model/movenet/multipose/lightning/tflite/float16/1?lite-format=tflite"
+# Expected SHA-256: d4489f89e6bd6777a8b9a1a16189832131f84ff90d82fae729e670b84d7948dd (9,585,276 bytes)
+```
 
 ## Why a folder reference
 
 `project.yml` references this directory as an XcodeGen **folder reference**, not a group. That
-means Xcode picks up the file the moment you drop it in — you don't need to rerun
-`xcodegen generate` just because the model file didn't exist yet when the project was first
-generated.
+means Xcode picks up files the moment you drop them in — you don't need to rerun `xcodegen generate`
+just because the model files didn't exist yet when the project was first generated.

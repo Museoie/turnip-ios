@@ -25,8 +25,8 @@ protocol PoseEngine: Actor {
 
 /// Loads the active on-device pose engine off the main thread.
 ///
-/// Defaults to MoveNet MultiPose Lightning; set `TURNIP_POSE_ENGINE=rtmpose-t` (or
-/// `rtmpose-t-256x192`) in the process environment to run `RTMPoseModel`.
+/// Defaults to RTMPose-t (`rtmpose-t-256x192`); set `TURNIP_POSE_ENGINE=movenet` (or
+/// `movenet-mp-lightning-384`) in the process environment to fall back to `MoveNetMultiPoseModel`.
 enum PoseEngineLoader {
     static let environmentKey = "TURNIP_POSE_ENGINE"
 
@@ -34,10 +34,10 @@ enum PoseEngineLoader {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
         switch environment[environmentKey]?.lowercased() {
-        case "rtmpose", "rtmpose-t", RTMPoseModel.engineIdentifier:
-            return RTMPoseModel.engineIdentifier
-        default:
+        case "movenet", MoveNetMultiPoseModel.engineIdentifier:
             return MoveNetMultiPoseModel.engineIdentifier
+        default:
+            return RTMPoseModel.engineIdentifier
         }
     }
 

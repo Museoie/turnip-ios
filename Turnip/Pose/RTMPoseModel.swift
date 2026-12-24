@@ -7,7 +7,7 @@ import TensorFlowLite
 /// Top-down 2D pose engine backed by two TFLite fp16 models: `RTMDet-nano` (person detector,
 /// `320×320` BGR) and `RTMPose-t` (`256×192` RGB SimCC), plus Phase 0 isotonic score calibration.
 ///
-/// Activated behind `TURNIP_POSE_ENGINE=rtmpose-t` via `PoseEngineLoader.load()`.
+/// Default pose engine loaded via `PoseEngineLoader.load()`.
 actor RTMPoseModel: PoseEngine {
     static let engineIdentifier = "rtmpose-t-256x192"
     static let detectorResource = "rtmdet_nano_person_fp16"
