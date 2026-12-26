@@ -11,8 +11,8 @@ struct SpinachTrimSlider: View {
     let centerLabel: String
     let accentColor: Color
     let isTrimming: Bool
-    let onTrimStart: (TimeInterval) -> Void
-    let onTrimEnd: (TimeInterval) -> Void
+    let onTrimStart: (TimeInterval) -> TimeInterval
+    let onTrimEnd: (TimeInterval) -> TimeInterval
     let onFinishTrim: () -> Void
 
     @GestureState private var drag: TimelineDrag?
@@ -114,8 +114,9 @@ struct SpinachTrimSlider: View {
                 guard let drag else { return }
                 guard let dragStartTime else {
                     let touched = self.time(at: value.location.x, in: drag.range, width: drag.width)
-                    apply(touched, to: drag.handle)
-                    dragStartTime = drag.handle == .start ? window.startTime : window.endTime
+                    // Capture the clamped post-jump handle time directly rather than reading the
+                    // struct's `window`, which still holds the pre-jump value until SwiftUI re-renders.
+                    dragStartTime = apply(touched, to: drag.handle)
                     dragStartTranslation = value.translation
                     return
                 }
@@ -129,7 +130,7 @@ struct SpinachTrimSlider: View {
                 )
                 let rangeSpan = drag.range.upperBound - drag.range.lowerBound
                 let newTime = dragStartTime + result.timelineDelta / 2 * rangeSpan
-                apply(newTime, to: drag.handle)
+                _ = apply(newTime, to: drag.handle)
             }
             .onEnded { _ in
                 dragStartTime = nil
@@ -138,10 +139,11 @@ struct SpinachTrimSlider: View {
             }
     }
 
-    private func apply(_ time: TimeInterval, to handle: ActiveHandle) {
+    @discardableResult
+    private func apply(_ time: TimeInterval, to handle: ActiveHandle) -> TimeInterval {
         switch handle {
-        case .start: onTrimStart(time)
-        case .end: onTrimEnd(time)
+        case .start: return onTrimStart(time)
+        case .end: return onTrimEnd(time)
         }
     }
 

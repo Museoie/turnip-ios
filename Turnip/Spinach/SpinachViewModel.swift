@@ -250,16 +250,19 @@ final class SpinachViewModel: ObservableObject {
         }
     }
 
-    /// Updates the start time of either the selected clip (`.single`) or all clips (`.all`).
-    func trimStart(to newStart: TimeInterval) {
+    /// Updates the start time of either the selected clip (`.single`) or all clips (`.all`),
+    /// returning the clamped start time applied to the active timeline.
+    @discardableResult
+    func trimStart(to newStart: TimeInterval) -> TimeInterval {
         beginTrimIfNeeded()
         switch rangeScope {
         case .single:
-            guard let index = selectedClipIndex else { return }
+            guard let index = selectedClipIndex else { return activeWindow.startTime }
             clips[index].window = clips[index].trimmingStart(to: newStart)
             let target = clips[index].window.startTime
             playbackTime = target
             scrubFocusedClip(to: target)
+            return target
         case .all:
             let maxDur = maxSourceDuration
             let minLen = min(SpinachClip.minimumDuration, maxDur)
@@ -271,19 +274,23 @@ final class SpinachViewModel: ObservableObject {
             if let focused = selectedClip {
                 scrubFocusedClip(to: focused.window.startTime)
             }
+            return clampedStart
         }
     }
 
-    /// Updates the end time of either the selected clip (`.single`) or all clips (`.all`).
-    func trimEnd(to newEnd: TimeInterval) {
+    /// Updates the end time of either the selected clip (`.single`) or all clips (`.all`),
+    /// returning the clamped end time applied to the active timeline.
+    @discardableResult
+    func trimEnd(to newEnd: TimeInterval) -> TimeInterval {
         beginTrimIfNeeded()
         switch rangeScope {
         case .single:
-            guard let index = selectedClipIndex else { return }
+            guard let index = selectedClipIndex else { return activeWindow.endTime }
             clips[index].window = clips[index].trimmingEnd(to: newEnd)
             let target = clips[index].window.endTime
             playbackTime = target
             scrubFocusedClip(to: target)
+            return target
         case .all:
             let maxDur = maxSourceDuration
             let minLen = min(SpinachClip.minimumDuration, maxDur)
@@ -295,6 +302,7 @@ final class SpinachViewModel: ObservableObject {
             if let focused = selectedClip {
                 scrubFocusedClip(to: focused.window.endTime)
             }
+            return clampedEnd
         }
     }
 

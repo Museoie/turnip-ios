@@ -10,8 +10,8 @@ final class SpinachViewModelTests: XCTestCase {
         let viewModel = SpinachViewModel(clips: [first, second])
 
         viewModel.selectClip(second.id)
-        viewModel.trimStart(to: 1.0)
-        viewModel.trimEnd(to: 3.5)
+        XCTAssertEqual(viewModel.trimStart(to: 1.0), 1.0, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.trimEnd(to: 3.5), 3.5, accuracy: 1e-6)
         viewModel.finishTrim()
 
         XCTAssertEqual(viewModel.clips[0].window, TrickWindow(startTime: 0, endTime: 4.0))
@@ -27,8 +27,8 @@ final class SpinachViewModelTests: XCTestCase {
         let viewModel = SpinachViewModel(clips: [shortClip, mediumClip, longClip])
 
         viewModel.setRangeScope(.all)
-        viewModel.trimStart(to: 0.5)
-        viewModel.trimEnd(to: 3.0)
+        XCTAssertEqual(viewModel.trimStart(to: 0.5), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.trimEnd(to: 3.0), 3.0, accuracy: 1e-6)
         viewModel.finishTrim()
 
         XCTAssertEqual(viewModel.sharedWindow.startTime, 0.5, accuracy: 1e-6)
