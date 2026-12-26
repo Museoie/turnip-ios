@@ -110,7 +110,7 @@ struct RootTabView: View {
     /// otherwise take every one of them first. Every page's lock writes this same value to the one
     /// pager, so no page can switch it back on under another.
     private var swipeEnabled: Bool {
-        !viewModel.isPresentingDestination && profilePath.isEmpty && !showsCamera
+        !viewModel.isPresentingDestination && !viewModel.hasSpinachSelection && profilePath.isEmpty && !showsCamera
     }
 
     var body: some View {

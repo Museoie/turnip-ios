@@ -52,6 +52,20 @@ struct HomeView: View {
         .fullScreenCover(item: $presentationSlot) { slot in
             expansion(for: slot)
         }
+        .fullScreenCover(
+            item: Binding(
+                get: { viewModel.spinachSession },
+                set: { if $0 == nil { viewModel.dismissSpinachSession() } }
+            )
+        ) { session in
+            SpinachView(
+                session: session,
+                initialThumbnails: tileThumbnails,
+                onDismiss: { saved in
+                    viewModel.dismissSpinachSession(clearSelection: saved)
+                }
+            )
+        }
         // `select(_:)`/`browse(to:)` both land here, including the camera's own finished
         // recordings — which never went through a tile tap here, so nothing has created a
         // slot yet. Creates one lazily in that case, with no tile frame to fly from (the
@@ -299,16 +313,23 @@ struct HomeView: View {
             ProgressView()
         case .denied(let restricted):
             VStack(spacing: 0) {
-                HomeHeader()
+                GalleryModeHeader(mode: viewModel.galleryMode, onToggle: viewModel.toggleGalleryMode)
                 PhotosAccessDeniedView(restricted: restricted)
             }
         case .authorized, .limited:
             VideoGalleryView(
                 viewModel: viewModel,
                 hiddenAssetIdentifier: hidesSourceTile ? presentationSlot.flatMap(currentIdentifier) : nil,
-                isCovered: presentationSlot != nil,
+                isCovered: presentationSlot != nil || viewModel.spinachSession != nil,
                 onCameraTapped: openCamera,
                 onTileTapped: { asset, thumbnail in
+                    if viewModel.galleryMode == .spinach {
+                        if let thumbnail {
+                            tileThumbnails[asset.localIdentifier] = thumbnail
+                        }
+                        viewModel.toggleSpinachSelection(asset.localIdentifier)
+                        return
+                    }
                     // A second tap before the cover is up (it takes a few frames to appear)
                     // must not replace the slot that's already presenting.
                     guard presentationSlot == nil else { return }
@@ -634,10 +655,23 @@ struct VideoGalleryView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !isCovered, let resolution = viewModel.resolution {
-                    ResolutionBanner(resolution: resolution, cancel: viewModel.cancelSelection)
+                if !isCovered {
+                    if viewModel.hasSpinachSelection || viewModel.spinachResolution != nil {
+                        SpinachSelectionBar(
+                            selectedCount: viewModel.selectedSpinachIdentifiers.count,
+                            canPatch: viewModel.canStartSpinachPatch,
+                            resolution: viewModel.spinachResolution,
+                            onClear: viewModel.clearSpinachSelection,
+                            onPatch: viewModel.startSpinachPatch,
+                            onCancelResolution: viewModel.cancelSpinachResolution
+                        )
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let resolution = viewModel.resolution {
+                        ResolutionBanner(resolution: resolution, cancel: viewModel.cancelSelection)
+                    }
                 }
             }
+            .animation(.easeInOut(duration: 0.2), value: viewModel.hasSpinachSelection)
     }
 
     @ViewBuilder
@@ -645,7 +679,7 @@ struct VideoGalleryView: View {
         if !viewModel.hasLoaded {
             // Not yet the same thing as "no videos" — the first fetch hasn't run.
             VStack(spacing: 0) {
-                HomeHeader()
+                GalleryModeHeader(mode: viewModel.galleryMode, onToggle: viewModel.toggleGalleryMode)
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -659,33 +693,41 @@ struct VideoGalleryView: View {
     }
 
     private func grid(columns: [GridItem]) -> some View {
-        ScrollViewReader { scrollProxy in
+        let isSpinach = viewModel.galleryMode == .spinach
+        return ScrollViewReader { scrollProxy in
             ScrollView {
                 // The header is scroll content, not chrome: it leads the grid and leaves the
                 // screen with the first row.
-                HomeHeader()
-                DraftsSection(
-                    drafts: viewModel.drafts,
-                    columns: columns,
-                    hiddenAssetIdentifier: hiddenAssetIdentifier,
-                    isDisabled: viewModel.resolution != nil && !isCovered,
-                    onTapped: onDraftTapped,
-                    onThumbnailLoaded: onThumbnailLoaded)
+                GalleryModeHeader(mode: viewModel.galleryMode, onToggle: viewModel.toggleGalleryMode)
+                if isSpinach && viewModel.selectedSpinachIdentifiers.isEmpty && !viewModel.videos.isEmpty {
+                    spinachSelectionHint
+                }
+                if !isSpinach {
+                    DraftsSection(
+                        drafts: viewModel.drafts,
+                        columns: columns,
+                        hiddenAssetIdentifier: hiddenAssetIdentifier,
+                        isDisabled: viewModel.resolution != nil && !isCovered,
+                        onTapped: onDraftTapped,
+                        onThumbnailLoaded: onThumbnailLoaded)
+                }
                 LazyVGrid(columns: columns, spacing: GalleryGrid.spacing) {
-                    // Disabled while a tapped video resolves, like the video tiles: the cover
-                    // that resolve opens would land over the camera.
-                    GalleryCameraTile(action: onCameraTapped)
-                        .disabled(viewModel.resolution != nil && !isCovered)
+                    if !isSpinach {
+                        // Disabled while a tapped video resolves, like the video tiles: the cover
+                        // that resolve opens would land over the camera.
+                        GalleryCameraTile(action: onCameraTapped)
+                            .disabled(viewModel.resolution != nil && !isCovered)
+                    }
                     ForEach(
                         Array(viewModel.videos.enumerated()), id: \.element.localIdentifier
                     ) { index, asset in
-                        tile(for: asset, index: index)
+                        tile(for: asset, index: index, isSpinach: isSpinach)
                     }
                 }
                 // The floating tab bar overlays this screen rather than reserving its own
                 // safe-area space, so without this the bottom row would end up permanently
                 // stuck underneath it. The empty state keeps it clear instead, when it's there.
-                .floatingTabBarClearance(!viewModel.videos.isEmpty)
+                .floatingTabBarClearance(!viewModel.videos.isEmpty && !viewModel.hasSpinachSelection)
                 if viewModel.videos.isEmpty {
                     emptyState
                         .floatingTabBarClearance()
@@ -721,8 +763,9 @@ struct VideoGalleryView: View {
         }
     }
 
-    private func tile(for asset: PHAsset, index: Int) -> some View {
-        Button {
+    private func tile(for asset: PHAsset, index: Int, isSpinach: Bool) -> some View {
+        let isBusy = (viewModel.resolution != nil || viewModel.spinachResolution != nil) && !isCovered
+        return Button {
             onTileTapped(asset, thumbnailCache[asset.localIdentifier])
         } label: {
             VideoTileView(
@@ -735,11 +778,13 @@ struct VideoGalleryView: View {
                     guard let image else { return }
                     thumbnailCache[asset.localIdentifier] = image
                     onThumbnailLoaded(asset.localIdentifier, image)
-                }
+                },
+                showsSelectionBadge: isSpinach,
+                selectionOrder: isSpinach ? viewModel.spinachSelectionOrder(for: asset.localIdentifier) : nil
             )
         }
         .buttonStyle(.plain)
-        .disabled(viewModel.resolution != nil && !isCovered)
+        .disabled(isBusy)
         .opacity(asset.localIdentifier == hiddenAssetIdentifier ? 0 : 1)
         .background(
             GeometryReader { proxy in
@@ -749,6 +794,16 @@ struct VideoGalleryView: View {
             }
         )
         .onAppear { viewModel.tileAppeared(at: index) }
+    }
+
+    private var spinachSelectionHint: some View {
+        Text("Select videos to patch together")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.bottom, 4)
+            .accessibilityIdentifier("spinach-selection-hint")
     }
 
     /// "1 video" / "N videos", announced on entering the grid. Kept as a separate property

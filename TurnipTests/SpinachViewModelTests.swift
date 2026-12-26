@@ -1,0 +1,129 @@
+import AVFoundation
+import XCTest
+@testable import Turnip
+
+@MainActor
+final class SpinachViewModelTests: XCTestCase {
+    func testSingleClipTrimOnlyUpdatesSelectedClip() {
+        let first = SpinachClip(assetIdentifier: "a", sourceDuration: 4.0)
+        let second = SpinachClip(assetIdentifier: "b", sourceDuration: 6.0)
+        let viewModel = SpinachViewModel(clips: [first, second])
+
+        viewModel.selectClip(second.id)
+        viewModel.trimStart(to: 1.0)
+        viewModel.trimEnd(to: 3.5)
+        viewModel.finishTrim()
+
+        XCTAssertEqual(viewModel.clips[0].window, TrickWindow(startTime: 0, endTime: 4.0))
+        XCTAssertEqual(viewModel.clips[1].window.startTime, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[1].window.endTime, 3.5, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.totalDuration, 6.5, accuracy: 1e-6)
+    }
+
+    func testAllClipsTrimAppliesAbsoluteWindowClampedPerClip() {
+        let shortClip = SpinachClip(assetIdentifier: "short", sourceDuration: 2.0)
+        let mediumClip = SpinachClip(assetIdentifier: "med", sourceDuration: 3.5)
+        let longClip = SpinachClip(assetIdentifier: "long", sourceDuration: 6.0)
+        let viewModel = SpinachViewModel(clips: [shortClip, mediumClip, longClip])
+
+        viewModel.setRangeScope(.all)
+        viewModel.trimStart(to: 0.5)
+        viewModel.trimEnd(to: 3.0)
+        viewModel.finishTrim()
+
+        XCTAssertEqual(viewModel.sharedWindow.startTime, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.sharedWindow.endTime, 3.0, accuracy: 1e-6)
+        XCTAssertTrue(viewModel.sharedWindowClampsShorterClips)
+
+        // Short clip (2.0s) clamps end to 2.0s while keeping start at 0.5s.
+        XCTAssertEqual(viewModel.clips[0].window.startTime, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[0].window.endTime, 2.0, accuracy: 1e-6)
+        // Medium and long clips both take [0.5s, 3.0s].
+        XCTAssertEqual(viewModel.clips[1].window.startTime, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[1].window.endTime, 3.0, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[2].window.startTime, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[2].window.endTime, 3.0, accuracy: 1e-6)
+    }
+
+    func testReorderAndRemoveClipsKeepSelectionValid() {
+        let first = SpinachClip(assetIdentifier: "a", sourceDuration: 3.0)
+        let second = SpinachClip(assetIdentifier: "b", sourceDuration: 4.0)
+        let third = SpinachClip(assetIdentifier: "c", sourceDuration: 5.0)
+        let viewModel = SpinachViewModel(clips: [first, second, third])
+
+        viewModel.selectClip(first.id)
+        viewModel.moveSelectedClip(by: 1)
+        XCTAssertEqual(viewModel.clips.map(\.assetIdentifier), ["b", "a", "c"])
+        XCTAssertEqual(viewModel.selectedClipID, first.id)
+
+        viewModel.removeClip(first.id)
+        XCTAssertEqual(viewModel.clips.map(\.assetIdentifier), ["b", "c"])
+        XCTAssertEqual(viewModel.selectedClipID, third.id)
+
+        // Cannot remove the final remaining clip.
+        viewModel.removeClip(third.id)
+        XCTAssertEqual(viewModel.clips.count, 1)
+        viewModel.removeClip(second.id)
+        XCTAssertEqual(viewModel.clips.count, 1)
+    }
+
+    func testResetRangeInAllModeResetsEveryClip() {
+        let first = SpinachClip(assetIdentifier: "a", sourceDuration: 3.0)
+        let second = SpinachClip(assetIdentifier: "b", sourceDuration: 5.0)
+        let viewModel = SpinachViewModel(clips: [first, second])
+
+        viewModel.setRangeScope(.all)
+        viewModel.trimStart(to: 1.0)
+        viewModel.trimEnd(to: 2.5)
+        viewModel.resetRange()
+
+        XCTAssertEqual(viewModel.sharedWindow, TrickWindow(startTime: 0, endTime: 5.0))
+        XCTAssertEqual(viewModel.clips[0].window, TrickWindow(startTime: 0, endTime: 3.0))
+        XCTAssertEqual(viewModel.clips[1].window, TrickWindow(startTime: 0, endTime: 5.0))
+    }
+
+    func testSaveCollageExportsAndSavesWithAlbumAndAudioChoice() async {
+        let first = SpinachClip(assetIdentifier: "a", sourceDuration: 2.0)
+        let second = SpinachClip(assetIdentifier: "b", sourceDuration: 3.0)
+        let dummyAsset = AVURLAsset(url: URL(fileURLWithPath: "/dev/null"))
+
+        var exportedAudioFlag: Bool?
+        var savedAlbum: String?
+        var exportedCount = 0
+
+        let viewModel = SpinachViewModel(
+            clips: [first, second],
+            sourceAssets: [first.id: dummyAsset, second.id: dummyAsset],
+            exportPatch: { segments, includeAudio, directory, progress in
+                exportedCount = segments.count
+                exportedAudioFlag = includeAudio
+                progress(0.5)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let out = directory.appendingPathComponent("patched.mp4")
+                try Data("mp4".utf8).write(to: out)
+                progress(1.0)
+                return out
+            },
+            saveVideoToPhotos: { _, album in
+                savedAlbum = album
+                return "saved-id"
+            },
+            albumDestination: { "Turnip" }
+        )
+
+        viewModel.toggleAudio()
+        XCTAssertFalse(viewModel.includeAudio)
+
+        viewModel.saveCollage()
+        for _ in 0..<50 where viewModel.isExporting {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertEqual(exportedCount, 2)
+        XCTAssertEqual(exportedAudioFlag, false)
+        XCTAssertEqual(savedAlbum, "Turnip")
+        XCTAssertTrue(viewModel.hasSavedExport)
+        XCTAssertTrue(viewModel.savedNoticeVisible)
+        XCTAssertNil(viewModel.errorMessage)
+    }
+}
