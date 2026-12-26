@@ -20,6 +20,12 @@ struct VideoTileView: View {
     /// flying card can show the exact same image the tile is already displaying instead of
     /// requesting a second decode of its own. `nil` for callers that don't need it.
     var onImageLoaded: ((UIImage?) -> Void)?
+    /// True in Spinach mode, showing a selection ring / numbered badge on every video tile.
+    var showsSelectionBadge = false
+    /// 1-based sequence number when selected in Spinach mode, or `nil` when unselected.
+    var selectionOrder: Int?
+
+    private static let spinachGreen = Color(red: 0.188, green: 0.820, blue: 0.345)
 
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
@@ -61,13 +67,43 @@ struct VideoTileView: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .overlay(alignment: .bottomTrailing) { durationBadge }
+        .overlay(alignment: .topTrailing) {
+            if showsSelectionBadge {
+                selectionBadge
+            }
+        }
+        .overlay {
+            if selectionOrder != nil {
+                Rectangle()
+                    .strokeBorder(Self.spinachGreen, lineWidth: 3)
+            }
+        }
         .overlay { if isResolving { resolvingOverlay } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
-        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(selectionOrder != nil ? [.isButton, .isSelected] : .isButton)
         // Stable identifier for a future UI-test target. The Photos `localIdentifier`
         // is stable per asset, so the identifier survives edits.
         .accessibilityIdentifier("video-tile-\(asset.localIdentifier)")
+    }
+
+    private var selectionBadge: some View {
+        ZStack {
+            if let selectionOrder {
+                Circle()
+                    .fill(Self.spinachGreen)
+                Text("\(selectionOrder)")
+                    .font(.caption.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.black)
+            } else {
+                Circle()
+                    .fill(Color.black.opacity(0.42))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
+            }
+        }
+        .frame(width: 24, height: 24)
+        .padding(6)
     }
 
     private var durationBadge: some View {
@@ -105,12 +141,14 @@ struct VideoTileView: View {
         Self.accessibilityLabel(
             spokenDuration: VideoDurationFormatter.accessibilityString(from: asset.duration),
             creationDate: asset.creationDate,
-            isResolving: isResolving
+            isResolving: isResolving,
+            selectionOrder: selectionOrder
         )
     }
 
     /// The VoiceOver label for a tile, as one localized string: "Video, 12 seconds,
-    /// Sep 4, 2026 at 3:04 PM", plus ", loading" while the tile's video is resolving.
+    /// Sep 4, 2026 at 3:04 PM", plus ", loading" while the tile's video is resolving or
+    /// ", selected number N" when selected in Spinach mode.
     ///
     /// Static and pure so tests can assert the exact announced wording without constructing a
     /// `PHAsset`. The label is the accessibility contract, and a wording regression here is
@@ -120,19 +158,26 @@ struct VideoTileView: View {
     static func accessibilityLabel(
         spokenDuration: String,
         creationDate: Date?,
-        isResolving: Bool
+        isResolving: Bool,
+        selectionOrder: Int? = nil
     ) -> String {
+        let base: String
         if let creationDate {
             let dateString = creationDate.formatted(date: .abbreviated, time: .shortened)
             if isResolving {
-                return String(localized: "Video, \(spokenDuration), \(dateString), loading")
+                base = String(localized: "Video, \(spokenDuration), \(dateString), loading")
+            } else {
+                base = String(localized: "Video, \(spokenDuration), \(dateString)")
             }
-            return String(localized: "Video, \(spokenDuration), \(dateString)")
+        } else if isResolving {
+            base = String(localized: "Video, \(spokenDuration), loading")
+        } else {
+            base = String(localized: "Video, \(spokenDuration)")
         }
-        if isResolving {
-            return String(localized: "Video, \(spokenDuration), loading")
+        if let selectionOrder {
+            return String(localized: "\(base), selected \(selectionOrder)")
         }
-        return String(localized: "Video, \(spokenDuration)")
+        return base
     }
 
     // MARK: - Thumbnail loading

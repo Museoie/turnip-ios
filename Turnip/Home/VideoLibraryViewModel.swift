@@ -71,6 +71,16 @@ final class VideoLibraryViewModel: ObservableObject {
     @Published private(set) var hasLoaded = false
     @Published private(set) var resolution: Resolution?
     @Published var errorMessage: String?
+    /// Active mode in the Gallery tab: Turnip (single-video clip creation) or Spinach
+    /// (multi-video patching).
+    @Published private(set) var galleryMode: GalleryMode = .turnip
+    /// Ordered `PHAsset.localIdentifier`s selected in Spinach mode, preserving tap order for the
+    /// patched sequence.
+    @Published private(set) var selectedSpinachIdentifiers: [String] = []
+    /// Non-nil while selected Spinach videos are resolving from Photos/iCloud.
+    @Published private(set) var spinachResolution: SpinachResolutionProgress?
+    /// Active resolved Spinach editing session presented over Home.
+    @Published private(set) var spinachSession: SpinachSession?
     /// Navigation path of picked videos. A `SelectedVideo`'s lifetime here *is* its temp
     /// export's lifetime: `select()` resolves the tapped tile (possibly writing a composition
     /// export into tmp/), and when the element leaves the path the file must not linger —
@@ -95,11 +105,21 @@ final class VideoLibraryViewModel: ObservableObject {
 
     /// Whether Home is showing (or about to show) its expanded destination — `path` non-empty
     /// once a video has resolved, `resolution` non-nil from the moment a tap/browse starts
-    /// resolving one. `RootTabView` reads this (not `path.isEmpty` alone) to gate the page
-    /// pager and floating tab bar: `HomeExpansionContainer`'s flight starts immediately on tap,
-    /// before `path` has anything in it, and the pager must already be locked out by then.
+    /// resolving one, or a Spinach patch session / resolution is active. `RootTabView` reads this
+    /// (not `path.isEmpty` alone) to gate the page pager and floating tab bar.
     var isPresentingDestination: Bool {
-        !path.isEmpty || resolution != nil
+        !path.isEmpty || resolution != nil || spinachSession != nil || spinachResolution != nil
+    }
+
+    /// Whether Spinach mode currently has one or more selected videos, replacing the floating
+    /// tab bar with the Spinach selection bar.
+    var hasSpinachSelection: Bool {
+        galleryMode == .spinach && !selectedSpinachIdentifiers.isEmpty
+    }
+
+    /// Spinach patching requires at least two selected videos to stitch together.
+    var canStartSpinachPatch: Bool {
+        selectedSpinachIdentifiers.count >= 2 && spinachResolution == nil
     }
 
     /// The most takes `partialPoses` holds.
@@ -125,6 +145,7 @@ final class VideoLibraryViewModel: ObservableObject {
     private var fetchResult: PHFetchResult<PHAsset>?
     private var changeForwarder: PhotoLibraryChangeForwarder?
     private var resolveTask: Task<Void, Never>?
+    private var spinachResolveTask: Task<Void, Never>?
 
     /// `authorization` overrides the real `PHPhotoLibrary` read when non-nil — the screenshot
     /// harness's denied-state view needs a `GalleryFilterButton` wired to a real
@@ -587,6 +608,189 @@ final class VideoLibraryViewModel: ObservableObject {
             }
         }
         return true
+    }
+
+    // MARK: - Spinach
+
+    /// Switches between Turnip (single-video clip creation) and Spinach (multi-video patching).
+    func toggleGalleryMode() {
+        setGalleryMode(galleryMode.toggled)
+    }
+
+    /// Sets the active gallery mode, cancelling any in-flight resolution and clearing selection
+    /// when leaving Spinach mode.
+    func setGalleryMode(_ mode: GalleryMode) {
+        guard mode != galleryMode else { return }
+        if mode == .spinach {
+            cancelSelection()
+        } else {
+            cancelSpinachResolution()
+            selectedSpinachIdentifiers = []
+        }
+        galleryMode = mode
+    }
+
+    /// Toggles selection of a video identifier in Spinach mode, preserving tap order for the
+    /// patched sequence.
+    func toggleSpinachSelection(_ identifier: String) {
+        guard galleryMode == .spinach, spinachResolution == nil else { return }
+        if let index = selectedSpinachIdentifiers.firstIndex(of: identifier) {
+            selectedSpinachIdentifiers.remove(at: index)
+        } else {
+            selectedSpinachIdentifiers.append(identifier)
+        }
+    }
+
+    /// 1-based sequence badge number for `identifier`, or `nil` when not selected.
+    func spinachSelectionOrder(for identifier: String) -> Int? {
+        selectedSpinachIdentifiers.firstIndex(of: identifier).map { $0 + 1 }
+    }
+
+    /// Clears all selected videos in Spinach mode.
+    func clearSpinachSelection() {
+        cancelSpinachResolution()
+        selectedSpinachIdentifiers = []
+    }
+
+    /// Cancels an in-flight multi-video Spinach resolution.
+    func cancelSpinachResolution() {
+        spinachResolveTask?.cancel()
+        spinachResolveTask = nil
+        spinachResolution = nil
+    }
+
+    /// Resolves all selected videos in order via `PhotoVideoResolver` and opens `SpinachSession`.
+    func startSpinachPatch() {
+        guard canStartSpinachPatch else { return }
+        let orderedAssets = resolveSelectedAssets()
+        guard orderedAssets.count >= 2 else {
+            errorMessage = String(localized: "Select at least two available videos to patch together.")
+            return
+        }
+        errorMessage = nil
+        spinachResolution = SpinachResolutionProgress(
+            currentIndex: 0, totalCount: orderedAssets.count, phase: nil
+        )
+        spinachResolveTask = Task {
+            await resolveSpinachBatch(orderedAssets)
+        }
+    }
+
+    private func resolveSpinachBatch(_ orderedAssets: [PHAsset]) async {
+        var resolved: [SpinachSourceClip] = []
+        defer {
+            spinachResolution = nil
+            spinachResolveTask = nil
+        }
+        do {
+            for (index, asset) in orderedAssets.enumerated() {
+                try Task.checkCancellation()
+                let source = try await resolveOneSpinachAsset(
+                    asset, index: index, total: orderedAssets.count
+                )
+                resolved.append(source)
+            }
+            try Task.checkCancellation()
+            spinachSession = SpinachSession(sources: resolved)
+        } catch is CancellationError {
+            Self.deleteTemporaryExports(in: resolved)
+        } catch {
+            Self.deleteTemporaryExports(in: resolved)
+            errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
+    private func resolveOneSpinachAsset(
+        _ asset: PHAsset, index: Int, total: Int
+    ) async throws -> SpinachSourceClip {
+        spinachResolution = SpinachResolutionProgress(
+            currentIndex: index, totalCount: total, phase: nil
+        )
+        let avAsset = try await resolver.resolve(asset) { progress in
+            Task { @MainActor in
+                self.updateSpinachProgress(progress, forIndex: index)
+            }
+        }
+        if Task.isCancelled {
+            PhotoVideoResolver.deleteTemporaryExport(for: avAsset)
+            throw CancellationError()
+        }
+        return await Self.makeSpinachSourceClip(
+            assetIdentifier: asset.localIdentifier,
+            avAsset: avAsset,
+            fallbackDuration: asset.duration,
+            fallbackPixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight)
+        )
+    }
+
+    private func updateSpinachProgress(_ progress: ResolutionProgress, forIndex index: Int) {
+        guard var current = spinachResolution, current.currentIndex == index else { return }
+        if case .exporting = current.phase, case .downloading = progress { return }
+        current.phase = progress
+        spinachResolution = current
+    }
+
+    private static func deleteTemporaryExports(in sources: [SpinachSourceClip]) {
+        for source in sources {
+            PhotoVideoResolver.deleteTemporaryExport(for: source.asset)
+        }
+    }
+
+    /// Closes the active Spinach session and cleans up any temporary composition exports created
+    /// while resolving its source videos.
+    func dismissSpinachSession(clearSelection: Bool = false) {
+        if let session = spinachSession {
+            for source in session.sources {
+                PhotoVideoResolver.deleteTemporaryExport(for: source.asset)
+            }
+        }
+        spinachSession = nil
+        if clearSelection {
+            selectedSpinachIdentifiers = []
+        }
+    }
+
+    private func resolveSelectedAssets() -> [PHAsset] {
+        var byIdentifier: [String: PHAsset] = Dictionary(
+            uniqueKeysWithValues: videos.map { ($0.localIdentifier, $0) }
+        )
+        let missing = selectedSpinachIdentifiers.filter { byIdentifier[$0] == nil }
+        if !missing.isEmpty {
+            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: missing, options: nil)
+            fetched.enumerateObjects { asset, _, _ in
+                byIdentifier[asset.localIdentifier] = asset
+            }
+        }
+        return selectedSpinachIdentifiers.compactMap { byIdentifier[$0] }
+    }
+
+    private static func makeSpinachSourceClip(
+        assetIdentifier: String,
+        avAsset: AVURLAsset,
+        fallbackDuration: TimeInterval,
+        fallbackPixelSize: CGSize
+    ) async -> SpinachSourceClip {
+        let loadedDuration = (try? await avAsset.load(.duration).seconds) ?? fallbackDuration
+        let duration = loadedDuration.isFinite && loadedDuration > 0 ? loadedDuration : fallbackDuration
+        var displaySize = fallbackPixelSize
+        if let videoTrack = try? await avAsset.loadTracks(withMediaType: .video).first,
+           let naturalSize = try? await videoTrack.load(.naturalSize),
+           let preferredTransform = try? await videoTrack.load(.preferredTransform) {
+            let computed = VideoTrackGeometry(
+                naturalSize: naturalSize, preferredTransform: preferredTransform
+            ).displayedSize
+            if computed.width > 0, computed.height > 0 {
+                displaySize = computed
+            }
+        }
+        let audioTracks = (try? await avAsset.loadTracks(withMediaType: .audio)) ?? []
+        return SpinachSourceClip(
+            assetIdentifier: assetIdentifier,
+            asset: avAsset,
+            sourceDuration: duration,
+            displaySize: displaySize,
+            hasAudio: !audioTracks.isEmpty
+        )
     }
 }
 

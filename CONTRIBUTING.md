@@ -314,7 +314,7 @@ pipelines run `swiftlint lint --strict`, so warnings fail the run too.
 domain, named for the domain they own (`App`, `Camera`, `ClipEditor`,
 `ClipList`, `Contribution`, `DesignSystem`, `Drafts`, `Home`, `LivePose`,
 `Media`, `ModelUpdates`, `Models`, `NameClips`, `Personalization`, `Photos`,
-`Pose`, `Processing`, `Profile`, `Resources`, `Settings`, `TrickDetection`,
+`Pose`, `Processing`, `Profile`, `Resources`, `Settings`, `Spinach`, `TrickDetection`,
 `TrickModel`).
 `ci_scripts/check-directory-list.sh` compares that list against the tree on
 every PR, so adding a directory without naming it here fails CI.
