@@ -42,7 +42,7 @@ final class SpinachViewModel: ObservableObject {
     private let sourceAssets: [UUID: AVURLAsset]
     private let exportPatch: ExportPatch
     private let saveVideoToPhotos: SaveVideoToPhotos
-    private let albumDestination: () -> String?
+    private let albumDestination: @MainActor () -> String?
     private let playbackEnabled: Bool
 
     private var previewBuildTask: Task<Void, Never>?
@@ -67,9 +67,7 @@ final class SpinachViewModel: ObservableObject {
         saveVideoToPhotos: @escaping SaveVideoToPhotos = { fileURL, albumTitle in
             try await ClipPhotosSaver().saveVideo(at: fileURL, albumTitle: albumTitle)
         },
-        albumDestination: @escaping () -> String? = {
-            TurnipSettingsStore.shared.current.albumDestination
-        }
+        albumDestination: (@MainActor () -> String?)? = nil
     ) {
         let clips = session.sources.map { source in
             SpinachClip(
@@ -81,13 +79,16 @@ final class SpinachViewModel: ObservableObject {
             )
         }
         let assets = Dictionary(uniqueKeysWithValues: session.sources.map { ($0.id, $0.asset) })
+        let resolvedAlbumDestination: @MainActor () -> String? = albumDestination ?? {
+            TurnipSettingsStore.shared.current.albumDestination
+        }
         self.init(
             clips: clips,
             sourceAssets: assets,
             playbackEnabled: true,
             exportPatch: exportPatch,
             saveVideoToPhotos: saveVideoToPhotos,
-            albumDestination: albumDestination
+            albumDestination: resolvedAlbumDestination
         )
     }
 
@@ -100,7 +101,7 @@ final class SpinachViewModel: ObservableObject {
             throw SpinachExportError.exportFailed(reason: "exporter unavailable")
         },
         saveVideoToPhotos: @escaping SaveVideoToPhotos = { _, _ in "" },
-        albumDestination: @escaping () -> String? = { nil }
+        albumDestination: @escaping @MainActor () -> String? = { nil }
     ) {
         self.clips = clips
         self.selectedClipID = clips.first?.id
