@@ -39,12 +39,14 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             content
-                // The wordmark is scroll content (`HomeHeader`), not a bar title, so it
-                // scrolls away with the tiles (docs/UIUX.md). Root-only — pushed screens
-                // declare their own bars. `HomeNavigationBar` also places the filter and
-                // settings controls — see its doc comment for why that placement differs
-                // between iOS 26 and earlier.
-                .modifier(HomeNavigationBar(viewModel: viewModel, showSettings: openSettings))
+                // Root-only — pushed screens declare their own bars. `HomeNavigationBar` places
+                // the leading Turnip/Spinach mode toggle and the trailing filter and settings
+                // controls — see its doc comment for why that placement differs between iOS 26
+                // and earlier.
+                .modifier(HomeNavigationBar(
+                    viewModel: viewModel,
+                    showSettings: openSettings,
+                    showsModeToggle: viewModel.authorization != .notDetermined))
         }
         .onPreferenceChange(VideoTileFramePreferenceKey.self) { tileFrames = $0 }
         .task { await viewModel.start() }
@@ -313,7 +315,7 @@ struct HomeView: View {
             ProgressView()
         case .denied(let restricted):
             VStack(spacing: 0) {
-                GalleryModeHeader(mode: viewModel.galleryMode, onToggle: viewModel.toggleGalleryMode)
+                Color.clear.frame(height: ScreenHeaderMetrics.itemRowHeight)
                 PhotosAccessDeniedView(restricted: restricted)
             }
         case .authorized, .limited:
@@ -679,7 +681,7 @@ struct VideoGalleryView: View {
         if !viewModel.hasLoaded {
             // Not yet the same thing as "no videos" — the first fetch hasn't run.
             VStack(spacing: 0) {
-                GalleryModeHeader(mode: viewModel.galleryMode, onToggle: viewModel.toggleGalleryMode)
+                Color.clear.frame(height: ScreenHeaderMetrics.itemRowHeight)
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -696,9 +698,9 @@ struct VideoGalleryView: View {
         let isSpinach = viewModel.galleryMode == .spinach
         return ScrollViewReader { scrollProxy in
             ScrollView {
-                // The header is scroll content, not chrome: it leads the grid and leaves the
-                // screen with the first row.
-                GalleryModeHeader(mode: viewModel.galleryMode, onToggle: viewModel.toggleGalleryMode)
+                // Reserves the header band's height so the first row sits clear of
+                // `HomeNavigationBar`'s leading mode toggle and trailing controls at rest.
+                Color.clear.frame(height: ScreenHeaderMetrics.itemRowHeight)
                 if isSpinach && viewModel.selectedSpinachIdentifiers.isEmpty && !viewModel.videos.isEmpty {
                     spinachSelectionHint
                 }
@@ -967,9 +969,10 @@ struct WordmarkNavigationBar: ViewModifier {
                 .toolbar {
                     ToolbarItem(placement: .principal) {
                         // The wordmark header already announces "Turnip" as the screen's
-                        // header, so this stays out of the accessibility tree.
+                        // header, so this stays out of the accessibility and hit-testing trees.
                         Text("Turnip")
                             .opacity(0)
+                            .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
                 }
@@ -980,15 +983,16 @@ struct WordmarkNavigationBar: ViewModifier {
     }
 }
 
-/// Home's nav bar: the root pages' wordmark bar (`WordmarkNavigationBar`), plus the filter and
-/// settings controls — both at the trailing end of the band the wordmark leads, filter then gear —
-/// since where they can live depends on the same OS split as the glass itself: on iOS 26 they're
-/// real `ToolbarItem`s in this same bar — at the title's level at rest, riding the bar's own
-/// scroll-edge glass once scrolled, and reachable because they're part of the bar's hit-testing
-/// hierarchy rather than layered over it. Pre-26 the bar is hidden outright (no glass to anchor a
-/// toolbar item to), so they fall back to a manually-styled corner overlay instead. On iPhone Duo
-/// neither: `RootTabView` draws them outside the pages (`rootTopControlsOutsidePages`), so the bar
-/// leaves them out. Internal so the DEBUG screenshot harness and previews match.
+/// Home's nav bar: the root pages' wordmark bar (`WordmarkNavigationBar`), plus the leading
+/// Turnip/Spinach mode toggle (when `showsModeToggle` is true) and the trailing filter and
+/// settings controls — since where they can live depends on the same OS split as the glass
+/// itself: on iOS 26 they're real `ToolbarItem`s in this same bar — at the title's level at rest,
+/// riding the bar's own scroll-edge glass once scrolled, and reachable because they're part of
+/// the bar's hit-testing hierarchy rather than layered under it. Pre-26 the bar is hidden
+/// outright (no glass to anchor a toolbar item to), so they fall back to manually-styled corner
+/// overlays instead. On iPhone Duo `RootTabView` draws the trailing controls outside the pages
+/// (`rootTopControlsOutsidePages`), so the bar leaves those out while keeping the leading mode
+/// toggle. Internal so the DEBUG screenshot harness and previews match.
 struct HomeNavigationBar: ViewModifier {
     /// The gap between the two pre-26 overlay controls — the same spacing Camera's own
     /// corner-control row uses.
@@ -996,6 +1000,7 @@ struct HomeNavigationBar: ViewModifier {
 
     @ObservedObject var viewModel: VideoLibraryViewModel
     let showSettings: () -> Void
+    var showsModeToggle = false
     @Environment(\.rootTopControlsOutsidePages) private var controlsOutsidePages
 
     /// Only the controls come and go as the root takes them over — folding, unfolding or turning
@@ -1005,6 +1010,15 @@ struct HomeNavigationBar: ViewModifier {
         let bar = content.modifier(WordmarkNavigationBar())
         if #available(iOS 26.0, *) {
             bar.toolbar {
+                if showsModeToggle {
+                    ToolbarItem(placement: .topBarLeading) {
+                        GalleryModeToggleButton(
+                            mode: viewModel.galleryMode,
+                            placement: .toolbar,
+                            onToggle: viewModel.toggleGalleryMode
+                        )
+                    }
+                }
                 if !controlsOutsidePages {
                     // Filter first, then the gear, as two separate items: adjacent trailing
                     // items share one glass capsule by default on iOS 26, and the fixed
@@ -1020,18 +1034,29 @@ struct HomeNavigationBar: ViewModifier {
                 }
             }
         } else {
-            bar.overlay(alignment: .topTrailing) {
-                if !controlsOutsidePages {
-                    HStack(spacing: Self.overlaySpacing) {
-                        GalleryFilterButton(viewModel: viewModel, placement: .overlay)
-                        HomeSettingsButton(action: showSettings)
+            bar
+                .overlay(alignment: .topLeading) {
+                    if showsModeToggle {
+                        GalleryModeToggleButton(
+                            mode: viewModel.galleryMode,
+                            placement: .overlay,
+                            onToggle: viewModel.toggleGalleryMode
+                        )
+                        .screenHeaderItemPlacement(hangsFromStatusBar: false)
                     }
-                    // The same placement every other bar-less screen's corner controls use,
-                    // but level with the wordmark header's row (laid out from the safe-area
-                    // top as content) rather than where a bar's items would hang.
-                    .screenHeaderItemPlacement(hangsFromStatusBar: false)
                 }
-            }
+                .overlay(alignment: .topTrailing) {
+                    if !controlsOutsidePages {
+                        HStack(spacing: Self.overlaySpacing) {
+                            GalleryFilterButton(viewModel: viewModel, placement: .overlay)
+                            HomeSettingsButton(action: showSettings)
+                        }
+                        // The same placement every other bar-less screen's corner controls use,
+                        // but level with the wordmark header's row (laid out from the safe-area
+                        // top as content) rather than where a bar's items would hang.
+                        .screenHeaderItemPlacement(hangsFromStatusBar: false)
+                    }
+                }
         }
     }
 }
