@@ -35,6 +35,7 @@ struct HomeView: View {
     /// since a preference already climbs the view tree with no plumbing needed.
     @State private var tileFrames: [String: CGRect] = [:]
     @State private var tileThumbnails: [String: UIImage] = [:]
+    @State private var showsSpinachSavedNotice = false
 
     var body: some View {
         NavigationStack {
@@ -48,6 +49,7 @@ struct HomeView: View {
                     showSettings: openSettings,
                     showsModeToggle: viewModel.authorization != .notDetermined))
         }
+        .overlay(alignment: .top) { spinachSavedNoticeOverlay }
         .onPreferenceChange(VideoTileFramePreferenceKey.self) { tileFrames = $0 }
         .task { await viewModel.start() }
         .errorAlert("Couldn't open video", message: $viewModel.errorMessage)
@@ -60,13 +62,7 @@ struct HomeView: View {
                 set: { if $0 == nil { viewModel.dismissSpinachSession() } }
             )
         ) { session in
-            SpinachView(
-                session: session,
-                initialThumbnails: tileThumbnails,
-                onDismiss: { saved in
-                    viewModel.dismissSpinachSession(clearSelection: saved)
-                }
-            )
+            spinachCover(for: session)
         }
         // `select(_:)`/`browse(to:)` both land here, including the camera's own finished
         // recordings — which never went through a tile tap here, so nothing has created a
@@ -93,6 +89,32 @@ struct HomeView: View {
             guard id == nil else { return }
             viewModel.path = []
             viewModel.cancelSelection()
+        }
+    }
+
+    private func spinachCover(for session: SpinachSession) -> some View {
+        SpinachView(
+            session: session,
+            libraryViewModel: viewModel,
+            initialThumbnails: tileThumbnails,
+            onDismiss: { saved in
+                viewModel.dismissSpinachSession(clearSelection: saved)
+                if saved {
+                    showsSpinachSavedNotice = true
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var spinachSavedNoticeOverlay: some View {
+        if showsSpinachSavedNotice {
+            GlassNoticeView(
+                message: "Saved to Photos",
+                isPresented: $showsSpinachSavedNotice
+            )
+            .padding(.top, ScreenHeaderMetrics.barHeight + 8)
+            .accessibilityIdentifier("spinach-saved-notice")
         }
     }
 
@@ -703,6 +725,8 @@ struct VideoGalleryView: View {
                 Color.clear.frame(height: ScreenHeaderMetrics.itemRowHeight)
                 if isSpinach && viewModel.selectedSpinachIdentifiers.isEmpty && !viewModel.videos.isEmpty {
                     spinachSelectionHint
+                } else if !isSpinach && !viewModel.videos.isEmpty {
+                    turnipSelectionHint
                 }
                 if !isSpinach {
                     DraftsSection(
@@ -806,6 +830,16 @@ struct VideoGalleryView: View {
             .padding(.horizontal)
             .padding(.bottom, 4)
             .accessibilityIdentifier("spinach-selection-hint")
+    }
+
+    private var turnipSelectionHint: some View {
+        Text("Select a video to snip & create clips")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.bottom, 4)
+            .accessibilityIdentifier("turnip-selection-hint")
     }
 
     /// "1 video" / "N videos", announced on entering the grid. Kept as a separate property

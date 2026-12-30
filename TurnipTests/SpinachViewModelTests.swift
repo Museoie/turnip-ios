@@ -126,4 +126,90 @@ final class SpinachViewModelTests: XCTestCase {
         XCTAssertTrue(viewModel.savedNoticeVisible)
         XCTAssertNil(viewModel.errorMessage)
     }
+
+    func testAppendClipsSelectsFirstAddedAndExpandsUntrimmedSharedWindow() {
+        let first = SpinachClip(assetIdentifier: "a", sourceDuration: 3.0)
+        let second = SpinachClip(assetIdentifier: "b", sourceDuration: 4.0)
+        let viewModel = SpinachViewModel(clips: [first, second])
+
+        let third = SpinachClip(assetIdentifier: "c", sourceDuration: 7.0)
+        let fourth = SpinachClip(assetIdentifier: "d", sourceDuration: 2.5)
+        viewModel.appendClips([third, fourth])
+
+        XCTAssertEqual(viewModel.clips.map(\.assetIdentifier), ["a", "b", "c", "d"])
+        XCTAssertEqual(viewModel.selectedClipID, third.id)
+        XCTAssertEqual(viewModel.activePlaybackClipIndex, 2)
+        XCTAssertEqual(viewModel.sharedWindow, TrickWindow(startTime: 0, endTime: 7.0))
+        XCTAssertEqual(viewModel.clips[2].window, TrickWindow(startTime: 0, endTime: 7.0))
+        XCTAssertEqual(viewModel.clips[3].window, TrickWindow(startTime: 0, endTime: 2.5))
+    }
+
+    func testAppendClipsInAllScopeAppliesActiveSharedWindow() {
+        let first = SpinachClip(assetIdentifier: "a", sourceDuration: 5.0)
+        let second = SpinachClip(assetIdentifier: "b", sourceDuration: 6.0)
+        let viewModel = SpinachViewModel(clips: [first, second])
+
+        viewModel.setRangeScope(.all)
+        viewModel.trimStart(to: 1.0)
+        viewModel.trimEnd(to: 3.0)
+        viewModel.finishTrim()
+
+        let shortAdded = SpinachClip(assetIdentifier: "short", sourceDuration: 2.0)
+        let longAdded = SpinachClip(assetIdentifier: "long", sourceDuration: 8.0)
+        viewModel.appendClips([shortAdded, longAdded])
+
+        XCTAssertEqual(viewModel.clips.count, 4)
+        XCTAssertEqual(viewModel.selectedClipID, shortAdded.id)
+        XCTAssertEqual(viewModel.sharedWindow.startTime, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.sharedWindow.endTime, 3.0, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[2].window.startTime, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[2].window.endTime, 2.0, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[3].window.startTime, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(viewModel.clips[3].window.endTime, 3.0, accuracy: 1e-6)
+    }
+
+    func testAddClipsResolvesAppendsAndIncludesNewClipsInExport() async {
+        let first = SpinachClip(assetIdentifier: "a", sourceDuration: 2.0)
+        let dummyAsset = AVURLAsset(url: URL(fileURLWithPath: "/dev/null"))
+        let addedID = UUID()
+        let addedSource = SpinachSourceClip(
+            id: addedID,
+            assetIdentifier: "b",
+            asset: dummyAsset,
+            sourceDuration: 4.0,
+            displaySize: CGSize(width: 1080, height: 1920),
+            hasAudio: true
+        )
+        var exportedCount = 0
+
+        let viewModel = SpinachViewModel(
+            clips: [first],
+            sourceAssets: [first.id: dummyAsset],
+            exportPatch: { segments, _, directory, _ in
+                exportedCount = segments.count
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let out = directory.appendingPathComponent("patched.mp4")
+                try Data("mp4".utf8).write(to: out)
+                return out
+            }
+        )
+
+        viewModel.addClips(identifiers: ["b"]) { _, onProgress in
+            onProgress(SpinachResolutionProgress(currentIndex: 0, totalCount: 1, phase: .exporting))
+            return [addedSource]
+        }
+        for _ in 0..<50 where viewModel.isAddingClips {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertEqual(viewModel.clips.map(\.id), [first.id, addedID])
+        XCTAssertEqual(viewModel.selectedClipID, addedID)
+        XCTAssertNil(viewModel.addClipsErrorMessage)
+
+        viewModel.saveCollage()
+        for _ in 0..<50 where viewModel.isExporting {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(exportedCount, 2)
+    }
 }
