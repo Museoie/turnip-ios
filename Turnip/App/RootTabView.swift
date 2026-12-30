@@ -227,6 +227,7 @@ struct RootTabView: View {
             ProfileView(
                 library: .shared,
                 vocabulary: .shared,
+                videoLibrary: viewModel,
                 path: $profilePath,
                 openSettings: { showsSettings = true },
                 screenShape: profileScreen)

@@ -12,9 +12,16 @@ import SwiftUI
 /// "Same Trick As…" (`TrickSynonymSheet`), on a row of one trick, marks it as one with another; the
 /// screen then shows the two together, under the name the user kept.
 struct TrickClipsView: View {
+    private enum SelectionMode: Equatable {
+        case none
+        case delete
+        case spinach
+    }
+
     let scope: TrickGallery.Scope
     @ObservedObject var library: ClipLibrary
     @ObservedObject var vocabulary: VocabularyStore
+    let videoLibrary: VideoLibraryViewModel
     /// Pushes the Clip view for a tile, with the grid's clips in its order for the view to swipe
     /// through.
     let open: (_ clip: UUID, _ among: [UUID]) -> Void
@@ -24,8 +31,14 @@ struct TrickClipsView: View {
     /// instead, and the bar's items go in a row under the bar beside the status UI's corner block.
     @ObservedObject var shape: ProfileScreenShape
 
-    @State private var isSelecting = false
+    @State private var selectionMode: SelectionMode = .none
     @State private var selection: Set<UUID> = []
+    @State private var spinachSelection: [UUID] = []
+    @State private var spinachResolution: SpinachResolutionProgress?
+    @State private var spinachResolveTask: Task<Void, Never>?
+    @State private var spinachSession: SpinachSession?
+    @State private var spinachFailure: String?
+    @State private var showsSpinachSavedNotice = false
     @State private var removalPrompt: LibraryClipRemovalPrompt?
     @State private var removalFailure: String?
     /// The trick "Same Trick As…" is open for: setting it presents the sheet, which is handed it.
@@ -33,8 +46,12 @@ struct TrickClipsView: View {
     @State private var synonymSheetTrick: Trick?
     /// The trick this one was merged into on this screen, which it shows from then on.
     @State private var mergedKey: String?
+
+    private static let spinachGreen = Color(red: 0.188, green: 0.820, blue: 0.345)
+
     private var verticalBar: VerticalBar? { shape.verticalBar }
     private var statusCorner: StatusCorner? { shape.statusCorner }
+    private var isSelecting: Bool { selectionMode != .none }
 
     private var currentScope: TrickGallery.Scope {
         TrickGallery.Scope(filter: scope.filter, day: scope.day, trickKey: mergedKey ?? scope.trickKey)
@@ -68,107 +85,213 @@ struct TrickClipsView: View {
         row?.clips.filter { selection.contains($0.id) } ?? []
     }
 
+    /// Selected Spinach clips still in the grid, preserving the user's tap order.
+    private var selectedSpinachClips: [LibraryClip] {
+        guard let row else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: row.clips.map { ($0.id, $0) })
+        return spinachSelection.compactMap { byID[$0] }
+    }
+
     private var title: String {
-        if isSelecting {
+        switch selectionMode {
+        case .none:
+            return rowTitle
+        case .delete:
             return selectedClips.isEmpty
                 ? String(localized: "Select Clips") : String(localized: "\(selectedClips.count) Selected")
+        case .spinach:
+            let count = selectedSpinachClips.count
+            return count == 0
+                ? String(localized: "Spinach") : String(localized: "\(count) Selected")
         }
-        return rowTitle
     }
 
     var body: some View {
-        Group {
-            if let row {
-                GeometryReader { geometry in
-                    ScrollView {
-                        let columns = GalleryGrid.columns(forWidth: geometry.size.width)
-                        LazyVGrid(columns: columns, spacing: GalleryGrid.spacing) {
-                            ForEach(row.clips) { clip in
-                                tile(for: clip, in: row)
-                            }
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(ProfileAccessibility.galleryRowLabel(title: rowTitle, count: row.clips.count))
-                }
-            } else {
-                Text(currentScope.trickKey == nil ? "No clips." : "No clips of this trick.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        gridBody
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            // Hidden while selecting, as Photos hides it: "Cancel" is the way out of a selection.
+            .navigationBarBackButtonHidden(isSelecting || verticalBar != nil)
+            .toolbar { toolbarContent }
+            .verticalBarSlotControls(in: shape.controls, refreshingOn: verticalBarState) { state in
+                verticalBarControls(for: state)
             }
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        // Hidden while selecting, as Photos hides it: "Cancel" is the way out of a selection.
-        .navigationBarBackButtonHidden(isSelecting || verticalBar != nil)
-        .toolbar {
-            if verticalBar == nil, statusCorner == nil, row != nil {
-                if !isSelecting, row?.trick != nil {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(action: showSynonyms) {
-                            Image(systemName: "arrow.triangle.merge")
-                        }
-                        .accessibilityLabel("Same Trick As…")
-                        .accessibilityIdentifier("trick-clips-same-as")
+            .statusCornerRow(row == nil ? nil : statusCorner) { statusCornerControls }
+            .safeAreaInset(edge: .bottom) { bottomBar }
+            .overlay(alignment: .top) { spinachSavedNoticeOverlay }
+            .libraryClipRemovalDialog($removalPrompt, remove: remove)
+            .sheet(item: $synonymSheetTrick) { trick in
+                TrickSynonymSheet(
+                    trick: trick, ownTricks: ownTricks, vocabulary: vocabulary,
+                    merged: { mergedKey = $0.key }, separated: afterSeparating)
+            }
+            .fullScreenCover(
+                item: Binding(
+                    get: { spinachSession },
+                    set: { if $0 == nil { dismissSpinachSession() } }
+                )
+            ) { session in
+                SpinachView(
+                    session: session,
+                    libraryViewModel: videoLibrary,
+                    initialThumbnails: [:],
+                    onDismiss: { saved in
+                        dismissSpinachSession(clearSelection: saved)
                     }
-                    if #available(iOS 26.0, *) {
-                        // Two pieces of glass rather than one shared capsule.
-                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                )
+            }
+            .errorAlert("Couldn't delete the videos", message: $removalFailure)
+            .errorAlert("Couldn't open Spinach", message: $spinachFailure)
+            .onDisappear { cancelSpinachResolution() }
+            .accessibilityIdentifier("trick-clips")
+    }
+
+    @ViewBuilder
+    private var gridBody: some View {
+        if let row {
+            GeometryReader { geometry in
+                ScrollView {
+                    if selectionMode == .spinach && selectedSpinachClips.isEmpty {
+                        Text("Select clips to patch together")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal)
+                            .padding(.top, 4)
+                            .accessibilityIdentifier("trick-clips-spinach-hint")
+                    }
+                    let columns = GalleryGrid.columns(forWidth: geometry.size.width)
+                    LazyVGrid(columns: columns, spacing: GalleryGrid.spacing) {
+                        ForEach(row.clips) { clip in
+                            tile(for: clip, in: row)
+                        }
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(ProfileAccessibility.galleryRowLabel(title: rowTitle, count: row.clips.count))
+            }
+        } else {
+            Text(currentScope.trickKey == nil ? "No clips." : "No clips of this trick.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        if verticalBar == nil, statusCorner == nil, row != nil {
+            if !isSelecting {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: toggleSelecting) {
-                        Text(isSelecting ? "Cancel" : "Select")
+                    Button(action: startSpinachSelecting) {
+                        Image(systemName: "leaf.fill")
+                            .foregroundStyle(Self.spinachGreen)
                     }
-                    .accessibilityIdentifier("trick-clips-select")
+                    .accessibilityLabel("Spinach")
+                    .accessibilityIdentifier("trick-clips-spinach")
+                }
+                if #available(iOS 26.0, *) {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 }
             }
-        }
-        .verticalBarSlotControls(in: shape.controls, refreshingOn: verticalBarState) { state in
-            // The back button stands down while selecting here too.
-            if !state.isSelecting {
-                ScrimIconButton(systemImage: "chevron.backward", accessibilityLabel: "Back to Profile", action: close)
-                    .accessibilityIdentifier("trick-clips-back")
-            }
-            if state.hasTrick && !state.isSelecting {
-                ScrimIconButton(
-                    systemImage: "arrow.triangle.merge", accessibilityLabel: "Same Trick As…",
-                    action: showSynonyms)
-                .accessibilityIdentifier("trick-clips-same-as")
-            }
-            if state.hasClips {
-                // Glyphs here, as the column is too narrow for the bar's words at larger text.
-                ScrimIconButton(
-                    systemImage: state.isSelecting ? "xmark" : "checkmark.circle",
-                    accessibilityLabel: state.isSelecting ? "Cancel" : "Select",
-                    action: toggleSelecting)
-                .accessibilityIdentifier("trick-clips-select")
-            }
-        }
-        .statusCornerRow(row == nil ? nil : statusCorner) {
             if !isSelecting, row?.trick != nil {
-                ScrimIconButton(
-                    systemImage: "arrow.triangle.merge", accessibilityLabel: "Same Trick As…",
-                    action: showSynonyms)
-                .accessibilityIdentifier("trick-clips-same-as")
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: showSynonyms) {
+                        Image(systemName: "arrow.triangle.merge")
+                    }
+                    .accessibilityLabel("Same Trick As…")
+                    .accessibilityIdentifier("trick-clips-same-as")
+                }
+                if #available(iOS 26.0, *) {
+                    // Two pieces of glass rather than one shared capsule.
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
             }
-            ScrimTextButton(isSelecting ? "Cancel" : "Select", action: toggleSelecting)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: toggleSelecting) {
+                    Text(isSelecting ? "Cancel" : "Select")
+                }
                 .accessibilityIdentifier("trick-clips-select")
-        }
-        .safeAreaInset(edge: .bottom) {
-            if isSelecting {
-                removalBar
             }
         }
-        .libraryClipRemovalDialog($removalPrompt, remove: remove)
-        .sheet(item: $synonymSheetTrick) { trick in
-            TrickSynonymSheet(
-                trick: trick, ownTricks: ownTricks, vocabulary: vocabulary,
-                merged: { mergedKey = $0.key }, separated: afterSeparating)
+    }
+
+    @ViewBuilder
+    private func verticalBarControls(for state: VerticalBarState) -> some View {
+        // The back button stands down while selecting here too.
+        if !state.isSelecting {
+            ScrimIconButton(systemImage: "chevron.backward", accessibilityLabel: "Back to Profile", action: close)
+                .accessibilityIdentifier("trick-clips-back")
         }
-        .errorAlert("Couldn't delete the videos", message: $removalFailure)
-        .accessibilityIdentifier("trick-clips")
+        if state.hasClips && !state.isSelecting {
+            ScrimIconButton(
+                systemImage: "leaf.fill", accessibilityLabel: "Spinach",
+                tint: Self.spinachGreen, action: startSpinachSelecting)
+            .accessibilityIdentifier("trick-clips-spinach")
+        }
+        if state.hasTrick && !state.isSelecting {
+            ScrimIconButton(
+                systemImage: "arrow.triangle.merge", accessibilityLabel: "Same Trick As…",
+                action: showSynonyms)
+            .accessibilityIdentifier("trick-clips-same-as")
+        }
+        if state.hasClips {
+            // Glyphs here, as the column is too narrow for the bar's words at larger text.
+            ScrimIconButton(
+                systemImage: state.isSelecting ? "xmark" : "checkmark.circle",
+                accessibilityLabel: state.isSelecting ? "Cancel" : "Select",
+                action: toggleSelecting)
+            .accessibilityIdentifier("trick-clips-select")
+        }
+    }
+
+    @ViewBuilder
+    private var statusCornerControls: some View {
+        if !isSelecting {
+            ScrimIconButton(
+                systemImage: "leaf.fill", accessibilityLabel: "Spinach",
+                tint: Self.spinachGreen, action: startSpinachSelecting)
+            .accessibilityIdentifier("trick-clips-spinach")
+        }
+        if !isSelecting, row?.trick != nil {
+            ScrimIconButton(
+                systemImage: "arrow.triangle.merge", accessibilityLabel: "Same Trick As…",
+                action: showSynonyms)
+            .accessibilityIdentifier("trick-clips-same-as")
+        }
+        ScrimTextButton(isSelecting ? "Cancel" : "Select", action: toggleSelecting)
+            .accessibilityIdentifier("trick-clips-select")
+    }
+
+    @ViewBuilder
+    private var bottomBar: some View {
+        switch selectionMode {
+        case .none:
+            EmptyView()
+        case .delete:
+            removalBar
+        case .spinach:
+            SpinachSelectionBar(
+                selectedCount: selectedSpinachClips.count,
+                canPatch: selectedSpinachClips.count >= 2 && spinachResolution == nil,
+                resolution: spinachResolution,
+                onClear: clearSpinachSelection,
+                onPatch: startSpinachPatch,
+                onCancelResolution: cancelSpinachResolution
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var spinachSavedNoticeOverlay: some View {
+        if showsSpinachSavedNotice {
+            GlassNoticeView(
+                message: "Saved to Photos",
+                isPresented: $showsSpinachSavedNotice
+            )
+            .padding(.top, 12)
+            .accessibilityIdentifier("spinach-saved-notice")
+        }
     }
 
     /// What the vertical bar's controls show.
@@ -187,21 +310,40 @@ struct TrickClipsView: View {
     /// One button whichever the mode, so a tile keeps its identity, and its loaded still, as the
     /// grid goes in and out of selecting.
     private func tile(for clip: LibraryClip, in row: TrickGallery.Row) -> some View {
-        let isSelected = selection.contains(clip.id)
+        let isDeleteSelected = selection.contains(clip.id)
+        let spinachOrder = selectedSpinachClips.firstIndex { $0.id == clip.id }.map { $0 + 1 }
         return Button {
-            if isSelecting {
-                if isSelected {
-                    selection.remove(clip.id)
-                } else {
-                    selection.insert(clip.id)
-                }
-            } else {
-                open(clip.id, row.clips.map(\.id))
-            }
+            handleTileTap(clip, in: row)
         } label: {
-            LibraryClipTile(clip: clip, selection: isSelecting ? isSelected : nil)
+            LibraryClipTile(
+                clip: clip,
+                selection: selectionMode == .delete ? isDeleteSelected : nil,
+                showsSpinachBadge: selectionMode == .spinach,
+                spinachOrder: selectionMode == .spinach ? spinachOrder : nil
+            )
         }
         .buttonStyle(.plain)
+        .disabled(spinachResolution != nil)
+    }
+
+    private func handleTileTap(_ clip: LibraryClip, in row: TrickGallery.Row) {
+        switch selectionMode {
+        case .none:
+            open(clip.id, row.clips.map(\.id))
+        case .delete:
+            if selection.contains(clip.id) {
+                selection.remove(clip.id)
+            } else {
+                selection.insert(clip.id)
+            }
+        case .spinach:
+            guard spinachResolution == nil else { return }
+            if let index = spinachSelection.firstIndex(of: clip.id) {
+                spinachSelection.remove(at: index)
+            } else {
+                spinachSelection.append(clip.id)
+            }
+        }
     }
 
     private var removalBar: some View {
@@ -234,9 +376,85 @@ struct TrickClipsView: View {
         synonymSheetTrick = nil
     }
 
-    private func toggleSelecting() {
-        isSelecting.toggle()
+    private func startSpinachSelecting() {
+        selectionMode = .spinach
         selection = []
+        spinachSelection = []
+    }
+
+    private func toggleSelecting() {
+        if isSelecting {
+            cancelSpinachResolution()
+            selectionMode = .none
+            selection = []
+            spinachSelection = []
+        } else {
+            selectionMode = .delete
+            selection = []
+        }
+    }
+
+    private func clearSpinachSelection() {
+        cancelSpinachResolution()
+        spinachSelection = []
+    }
+
+    private func cancelSpinachResolution() {
+        spinachResolveTask?.cancel()
+        spinachResolveTask = nil
+        spinachResolution = nil
+    }
+
+    private func startSpinachPatch() {
+        let identifiers = selectedSpinachClips.map(\.exportAssetID)
+        guard identifiers.count >= 2, spinachResolution == nil else { return }
+        spinachFailure = nil
+        spinachResolution = SpinachResolutionProgress(
+            currentIndex: 0, totalCount: identifiers.count, phase: nil
+        )
+        spinachResolveTask = Task {
+            defer {
+                spinachResolution = nil
+                spinachResolveTask = nil
+            }
+            do {
+                let resolved = try await videoLibrary.resolveSpinachClips(identifiers: identifiers) { progress in
+                    spinachResolution = progress
+                }
+                guard !Task.isCancelled else {
+                    for source in resolved {
+                        PhotoVideoResolver.deleteTemporaryExport(for: source.asset)
+                    }
+                    return
+                }
+                guard resolved.count >= 2 else {
+                    for source in resolved {
+                        PhotoVideoResolver.deleteTemporaryExport(for: source.asset)
+                    }
+                    spinachFailure = String(localized: "Select at least two available videos to patch together.")
+                    return
+                }
+                spinachSession = SpinachSession(sources: resolved)
+            } catch is CancellationError {
+                // Cancelled by user.
+            } catch {
+                spinachFailure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    private func dismissSpinachSession(clearSelection: Bool = false) {
+        if let session = spinachSession {
+            for source in session.sources {
+                PhotoVideoResolver.deleteTemporaryExport(for: source.asset)
+            }
+        }
+        spinachSession = nil
+        if clearSelection {
+            spinachSelection = []
+            selectionMode = .none
+            showsSpinachSavedNotice = true
+        }
     }
 
     /// Removes the clips that were marked when Delete was tapped, after their videos when those
@@ -252,7 +470,7 @@ struct TrickClipsView: View {
                 removalFailure = error.localizedDescription
                 return
             }
-            isSelecting = false
+            selectionMode = .none
             selection = []
             if row == nil {
                 close()
@@ -262,11 +480,18 @@ struct TrickClipsView: View {
 }
 
 /// A gallery tile: the clip's still, its length over a scrim, and a mark on a clip of someone else.
-/// While its grid is selecting, a check circle in the bottom corner says whether it's marked.
+/// While its grid is selecting, a check circle in the bottom corner says whether it's marked; in
+/// Spinach mode a green numbered badge marks the tap order for patching.
 struct LibraryClipTile: View {
     let clip: LibraryClip
-    /// Whether the tile is marked, while its grid is selecting; `nil` otherwise.
+    /// Whether the tile is marked, while its grid is selecting for deletion; `nil` otherwise.
     var selection: Bool?
+    /// Whether Spinach selection mode is active on the grid.
+    var showsSpinachBadge = false
+    /// 1-based tap order when selected for Spinach patching, or `nil` when unselected.
+    var spinachOrder: Int?
+
+    private static let spinachGreen = Color(red: 0.188, green: 0.820, blue: 0.345)
 
     @State private var isInPhotos = true
 
@@ -279,6 +504,11 @@ struct LibraryClipTile: View {
                     Color.white.opacity(0.25)
                 }
             }
+            .overlay {
+                if spinachOrder != nil {
+                    Rectangle().strokeBorder(Self.spinachGreen, lineWidth: 3)
+                }
+            }
             .overlay(alignment: .bottomLeading) {
                 Text(ClipDurationFormatter.string(from: clip.duration))
                     .font(.caption2.weight(.semibold))
@@ -289,13 +519,18 @@ struct LibraryClipTile: View {
                     .padding(6)
             }
             .overlay(alignment: .topTrailing) {
-                if !clip.isMe {
+                if !clip.isMe && !showsSpinachBadge {
                     Image(systemName: "person.2.fill")
                         .font(.caption2)
                         .foregroundStyle(.white)
                         .padding(5)
                         .background(.black.opacity(0.55), in: Circle())
                         .padding(6)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if showsSpinachBadge {
+                    spinachBadge
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -315,9 +550,39 @@ struct LibraryClipTile: View {
                 spokenDuration: ClipDurationFormatter.accessibilityString(from: clip.duration),
                 date: clip.recordedAt.formatted(date: .abbreviated, time: .omitted),
                 isInPhotos: isInPhotos))
-            .accessibilityAddTraits(selection == true ? [.isButton, .isSelected] : .isButton)
-            .accessibilityHint(selection == nil ? Text("Opens the clip") : Text("Marks the clip for deleting"))
+            .accessibilityAddTraits(
+                (selection == true || spinachOrder != nil) ? [.isButton, .isSelected] : .isButton
+            )
+            .accessibilityHint(tileAccessibilityHint)
             .accessibilityIdentifier("library-clip-tile")
             .task(id: clip.exportAssetID) { isInPhotos = LibraryClipMedia.asset(for: clip) != nil }
+    }
+
+    private var tileAccessibilityHint: Text {
+        if showsSpinachBadge {
+            return spinachOrder != nil
+                ? Text("Removes the clip from Spinach selection")
+                : Text("Adds the clip to Spinach selection")
+        }
+        return selection == nil ? Text("Opens the clip") : Text("Marks the clip for deleting")
+    }
+
+    private var spinachBadge: some View {
+        ZStack {
+            if let spinachOrder {
+                Circle()
+                    .fill(Self.spinachGreen)
+                Text("\(spinachOrder)")
+                    .font(.caption.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.black)
+            } else {
+                Circle()
+                    .fill(Color.black.opacity(0.42))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
+            }
+        }
+        .frame(width: 24, height: 24)
+        .padding(6)
     }
 }

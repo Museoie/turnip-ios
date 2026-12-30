@@ -662,7 +662,7 @@ final class VideoLibraryViewModel: ObservableObject {
     /// Resolves all selected videos in order via `PhotoVideoResolver` and opens `SpinachSession`.
     func startSpinachPatch() {
         guard canStartSpinachPatch else { return }
-        let orderedAssets = resolveSelectedAssets()
+        let orderedAssets = resolveSelectedAssets(for: selectedSpinachIdentifiers)
         guard orderedAssets.count >= 2 else {
             errorMessage = String(localized: "Select at least two available videos to patch together.")
             return
@@ -676,39 +676,85 @@ final class VideoLibraryViewModel: ObservableObject {
         }
     }
 
+    /// Resolves an arbitrary ordered list of gallery video identifiers into `SpinachSourceClip`s,
+    /// reporting per-clip progress via `onProgress`. Used when appending more clips inside an
+    /// already-open Spinach editor session.
+    func resolveSpinachClips(
+        identifiers: [String],
+        onProgress: @escaping @MainActor (SpinachResolutionProgress) -> Void
+    ) async throws -> [SpinachSourceClip] {
+        let orderedAssets = resolveSelectedAssets(for: identifiers)
+        guard !orderedAssets.isEmpty else { return [] }
+        return try await resolveSpinachAssets(orderedAssets, onProgress: onProgress)
+    }
+
     private func resolveSpinachBatch(_ orderedAssets: [PHAsset]) async {
-        var resolved: [SpinachSourceClip] = []
         defer {
             spinachResolution = nil
             spinachResolveTask = nil
         }
         do {
-            for (index, asset) in orderedAssets.enumerated() {
-                try Task.checkCancellation()
-                let source = try await resolveOneSpinachAsset(
-                    asset, index: index, total: orderedAssets.count
-                )
-                resolved.append(source)
+            let resolved = try await resolveSpinachAssets(orderedAssets) { [weak self] progress in
+                self?.spinachResolution = progress
             }
             try Task.checkCancellation()
             spinachSession = SpinachSession(sources: resolved)
         } catch is CancellationError {
-            Self.deleteTemporaryExports(in: resolved)
+            // Cancelled by user; partial temporary exports already cleaned up.
         } catch {
-            Self.deleteTemporaryExports(in: resolved)
             errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 
+    private func resolveSpinachAssets(
+        _ orderedAssets: [PHAsset],
+        onProgress: @escaping @MainActor (SpinachResolutionProgress) -> Void
+    ) async throws -> [SpinachSourceClip] {
+        var resolved: [SpinachSourceClip] = []
+        do {
+            for (index, asset) in orderedAssets.enumerated() {
+                try Task.checkCancellation()
+                let source = try await resolveOneSpinachAsset(
+                    asset, index: index, total: orderedAssets.count, onProgress: onProgress
+                )
+                resolved.append(source)
+            }
+            try Task.checkCancellation()
+            return resolved
+        } catch {
+            Self.deleteTemporaryExports(in: resolved)
+            throw error
+        }
+    }
+
+    @MainActor
+    private final class SpinachPhaseTracker {
+        var progress: SpinachResolutionProgress
+
+        init(index: Int, total: Int) {
+            progress = SpinachResolutionProgress(currentIndex: index, totalCount: total, phase: nil)
+        }
+
+        func apply(_ phase: ResolutionProgress) -> SpinachResolutionProgress? {
+            if case .exporting = progress.phase, case .downloading = phase { return nil }
+            progress.phase = phase
+            return progress
+        }
+    }
+
     private func resolveOneSpinachAsset(
-        _ asset: PHAsset, index: Int, total: Int
+        _ asset: PHAsset,
+        index: Int,
+        total: Int,
+        onProgress: @escaping @MainActor (SpinachResolutionProgress) -> Void
     ) async throws -> SpinachSourceClip {
-        spinachResolution = SpinachResolutionProgress(
-            currentIndex: index, totalCount: total, phase: nil
-        )
+        let tracker = SpinachPhaseTracker(index: index, total: total)
+        onProgress(tracker.progress)
         let avAsset = try await resolver.resolve(asset) { progress in
             Task { @MainActor in
-                self.updateSpinachProgress(progress, forIndex: index)
+                if let updated = tracker.apply(progress) {
+                    onProgress(updated)
+                }
             }
         }
         if Task.isCancelled {
@@ -721,13 +767,6 @@ final class VideoLibraryViewModel: ObservableObject {
             fallbackDuration: asset.duration,
             fallbackPixelSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight)
         )
-    }
-
-    private func updateSpinachProgress(_ progress: ResolutionProgress, forIndex index: Int) {
-        guard var current = spinachResolution, current.currentIndex == index else { return }
-        if case .exporting = current.phase, case .downloading = progress { return }
-        current.phase = progress
-        spinachResolution = current
     }
 
     private static func deleteTemporaryExports(in sources: [SpinachSourceClip]) {
@@ -750,18 +789,18 @@ final class VideoLibraryViewModel: ObservableObject {
         }
     }
 
-    private func resolveSelectedAssets() -> [PHAsset] {
+    private func resolveSelectedAssets(for identifiers: [String]) -> [PHAsset] {
         var byIdentifier: [String: PHAsset] = Dictionary(
             uniqueKeysWithValues: videos.map { ($0.localIdentifier, $0) }
         )
-        let missing = selectedSpinachIdentifiers.filter { byIdentifier[$0] == nil }
+        let missing = identifiers.filter { byIdentifier[$0] == nil }
         if !missing.isEmpty {
             let fetched = PHAsset.fetchAssets(withLocalIdentifiers: missing, options: nil)
             fetched.enumerateObjects { asset, _, _ in
                 byIdentifier[asset.localIdentifier] = asset
             }
         }
-        return selectedSpinachIdentifiers.compactMap { byIdentifier[$0] }
+        return identifiers.compactMap { byIdentifier[$0] }
     }
 
     private static func makeSpinachSourceClip(

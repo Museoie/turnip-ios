@@ -23,6 +23,7 @@ enum ProfileRoute: Hashable {
 struct ProfileView: View {
     @ObservedObject var library: ClipLibrary
     @ObservedObject var vocabulary: VocabularyStore
+    let videoLibrary: VideoLibraryViewModel
     @Binding var path: [ProfileRoute]
     /// Opens the Settings sheet (`RootTabView`), from the gear in the Profile's bar.
     let openSettings: () -> Void
@@ -341,7 +342,7 @@ struct ProfileView: View {
                 clipIDs: ids, library: library, vocabulary: vocabulary, close: pop, shape: screenShape)
         case .gallery(let scope):
             TrickClipsView(
-                scope: scope, library: library, vocabulary: vocabulary,
+                scope: scope, library: library, vocabulary: vocabulary, videoLibrary: videoLibrary,
                 open: { path.append(.clip($0, among: $1)) }, close: pop, shape: screenShape)
         case .clip(let id, let among):
             LibraryClipView(

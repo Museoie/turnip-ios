@@ -5,22 +5,26 @@ import SwiftUI
 /// reordering, single-clip vs all-clips range trimming, audio toggle, and export to Photos.
 struct SpinachView: View {
     @StateObject private var viewModel: SpinachViewModel
-    let initialThumbnails: [String: UIImage]
+    @ObservedObject var libraryViewModel: VideoLibraryViewModel
     let onDismiss: (_ saved: Bool) -> Void
 
+    @State private var cachedThumbnails: [String: UIImage]
     @State private var generatedThumbnails: [UUID: UIImage] = [:]
-    private let sourcesByID: [UUID: AVURLAsset]
+    @State private var showsAddClipPicker = false
+    @State private var pickerDidAddClips = false
+    @State private var didDismiss = false
 
     private static let spinachGreen = Color(red: 0.188, green: 0.820, blue: 0.345)
 
     init(
         session: SpinachSession,
+        libraryViewModel: VideoLibraryViewModel,
         initialThumbnails: [String: UIImage],
         onDismiss: @escaping (_ saved: Bool) -> Void
     ) {
         _viewModel = StateObject(wrappedValue: SpinachViewModel(session: session))
-        self.initialThumbnails = initialThumbnails
-        self.sourcesByID = Dictionary(uniqueKeysWithValues: session.sources.map { ($0.id, $0.asset) })
+        self.libraryViewModel = libraryViewModel
+        _cachedThumbnails = State(initialValue: initialThumbnails)
         self.onDismiss = onDismiss
     }
 
@@ -34,25 +38,27 @@ struct SpinachView: View {
                 editorPanel
             }
         }
-        .overlay(alignment: .top) {
-            if viewModel.savedNoticeVisible {
-                GlassNoticeView(
-                    message: "Saved to Photos",
-                    isPresented: $viewModel.savedNoticeVisible
-                )
-                .padding(.top, 56)
-                .accessibilityIdentifier("spinach-saved-notice")
+        .errorAlert("Couldn't Save Video", message: $viewModel.errorMessage)
+        .errorAlert("Couldn't Add Clips", message: $viewModel.addClipsErrorMessage)
+        .sheet(isPresented: $showsAddClipPicker, onDismiss: handlePickerDismissed) {
+            SpinachClipPickerSheet(
+                libraryViewModel: libraryViewModel,
+                onAdd: handlePickedClips,
+                onCancel: { showsAddClipPicker = false }
+            )
+        }
+        .onChange(of: viewModel.hasSavedExport) { saved in
+            if saved {
+                dismissEditor(saved: true)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: viewModel.savedNoticeVisible)
-        .errorAlert("Couldn't Save Video", message: $viewModel.errorMessage)
         .onAppear {
             viewModel.start()
         }
         .onDisappear {
             viewModel.stop()
         }
-        .task {
+        .task(id: viewModel.clips.map(\.id)) {
             await loadMissingThumbnails()
         }
         .preferredColorScheme(.dark)
@@ -65,10 +71,7 @@ struct SpinachView: View {
             ScrimIconButton(
                 systemImage: "xmark",
                 accessibilityLabel: "Close",
-                action: {
-                    viewModel.cancelExport()
-                    onDismiss(viewModel.hasSavedExport)
-                }
+                action: { dismissEditor(saved: viewModel.hasSavedExport) }
             )
             .accessibilityIdentifier("spinach-close-button")
 
@@ -104,14 +107,14 @@ struct SpinachView: View {
             BareVideoPlayerView(player: viewModel.player, videoGravity: .resizeAspect)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    guard !viewModel.isExporting else { return }
+                    guard !viewModel.isExporting && !viewModel.isAddingClips else { return }
                     viewModel.togglePlayPause()
                 }
                 .accessibilityLabel(viewModel.isPlaying ? "Pause preview" : "Play preview")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("spinach-preview-surface")
 
-            if !viewModel.isPlaying && !viewModel.isTrimming && !viewModel.isExporting {
+            if !viewModel.isPlaying && !viewModel.isTrimming && !viewModel.isExporting && !viewModel.isAddingClips {
                 Image(systemName: "play.fill")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(.white)
@@ -151,21 +154,63 @@ struct SpinachView: View {
     }
 
     private var clipStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(Array(viewModel.clips.enumerated()), id: \.element.id) { index, clip in
-                    clipThumbnailCard(clip: clip, index: index)
+        ScrollViewReader { scrollProxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Array(viewModel.clips.enumerated()), id: \.element.id) { index, clip in
+                        clipThumbnailCard(clip: clip, index: index)
+                            .id(clip.id)
+                    }
+                    addClipCard
+                }
+                .padding(.horizontal, 16)
+            }
+            .onChange(of: viewModel.clips.count) { _ in
+                if let selectedID = viewModel.selectedClipID {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        scrollProxy.scrollTo(selectedID, anchor: .center)
+                    }
                 }
             }
-            .padding(.horizontal, 16)
         }
         .accessibilityIdentifier("spinach-clip-strip")
+    }
+
+    private var addClipCard: some View {
+        let enabled = viewModel.canAddClips
+        return Button {
+            pickerDidAddClips = false
+            viewModel.pauseForPicker()
+            showsAddClipPicker = true
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.title3.weight(.semibold))
+                Text("Add")
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(enabled ? Self.spinachGreen : Color.white.opacity(0.3))
+            .frame(width: 64, height: 64)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        enabled ? Self.spinachGreen.opacity(0.55) : Color.white.opacity(0.16),
+                        style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel("Add clips")
+        .accessibilityIdentifier("spinach-add-clip-button")
     }
 
     private func clipThumbnailCard(clip: SpinachClip, index: Int) -> some View {
         let isSelected = clip.id == viewModel.selectedClipID
         let isPlayingThis = index == viewModel.activePlaybackClipIndex && !viewModel.isTrimming
-        let thumbnail = generatedThumbnails[clip.id] ?? initialThumbnails[clip.assetIdentifier]
+        let thumbnail = generatedThumbnails[clip.id] ?? cachedThumbnails[clip.assetIdentifier]
         let borderColor: Color = isSelected
             ? Self.spinachGreen
             : (isPlayingThis ? Color.white.opacity(0.65) : Color.clear)
@@ -292,7 +337,7 @@ struct SpinachView: View {
             compactIconButton(
                 systemImage: "arrow.counterclockwise",
                 label: "Reset trim range",
-                enabled: !viewModel.isExporting,
+                enabled: !viewModel.isExporting && !viewModel.isAddingClips,
                 identifier: "spinach-reset-range"
             ) {
                 viewModel.resetRange()
@@ -373,28 +418,9 @@ struct SpinachView: View {
     @ViewBuilder
     private var bottomActionSection: some View {
         if let progress = viewModel.exportProgress {
-            VStack(spacing: 10) {
-                HStack {
-                    Text(viewModel.isSavingToPhotos ? "Saving to Photos…" : "Exporting video…")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white)
-                    Spacer()
-                    if !viewModel.isSavingToPhotos {
-                        Text("\(Int((progress * 100).rounded()))%")
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                ProgressView(value: viewModel.isSavingToPhotos ? 1.0 : progress)
-                    .tint(Self.spinachGreen)
-                Button("Cancel", role: .cancel, action: viewModel.cancelExport)
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 40)
-                    .accessibilityIdentifier("spinach-cancel-export")
-            }
-            .padding()
-            .background(.thinMaterial)
+            exportProgressSection(progress: progress)
+        } else if let resolution = viewModel.addClipsResolution {
+            addingClipsProgressSection(resolution: resolution)
         } else {
             PrimaryActionBar("Save Video", isEnabled: !viewModel.clips.isEmpty) {
                 viewModel.saveCollage()
@@ -404,14 +430,91 @@ struct SpinachView: View {
         }
     }
 
+    private func exportProgressSection(progress: Double) -> some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text(viewModel.isSavingToPhotos ? "Saving to Photos…" : "Exporting video…")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                Spacer()
+                if !viewModel.isSavingToPhotos {
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            ProgressView(value: viewModel.isSavingToPhotos ? 1.0 : progress)
+                .tint(Self.spinachGreen)
+            Button("Cancel", role: .cancel, action: viewModel.cancelExport)
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 40)
+                .accessibilityIdentifier("spinach-cancel-export")
+        }
+        .padding()
+        .background(.thinMaterial)
+    }
+
+    private func addingClipsProgressSection(resolution: SpinachResolutionProgress) -> some View {
+        HStack(spacing: 12) {
+            ProgressView()
+                .tint(.white)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(resolution.statusTitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                if let fraction = resolution.downloadProgress {
+                    ProgressView(value: fraction)
+                        .tint(Self.spinachGreen)
+                }
+            }
+            Spacer(minLength: 4)
+            Button("Cancel", role: .cancel, action: viewModel.cancelAddClips)
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("spinach-cancel-add-clips")
+        }
+        .padding()
+        .background(.thinMaterial)
+    }
+
+    // MARK: - Picker & Dismissal
+
+    private func handlePickedClips(identifiers: [String], thumbnails: [String: UIImage]) {
+        for (identifier, image) in thumbnails {
+            cachedThumbnails[identifier] = image
+        }
+        pickerDidAddClips = true
+        showsAddClipPicker = false
+        viewModel.addClips(identifiers: identifiers) { ids, onProgress in
+            try await libraryViewModel.resolveSpinachClips(identifiers: ids, onProgress: onProgress)
+        }
+    }
+
+    private func handlePickerDismissed() {
+        if !pickerDidAddClips {
+            viewModel.resumeAfterPickerCancelled()
+        }
+        pickerDidAddClips = false
+    }
+
+    private func dismissEditor(saved: Bool) {
+        guard !didDismiss else { return }
+        didDismiss = true
+        viewModel.cancelExport()
+        viewModel.cancelAddClips()
+        viewModel.cleanupAddedTemporaryExports()
+        onDismiss(saved)
+    }
+
     // MARK: - Thumbnails
 
     private func loadMissingThumbnails() async {
         for clip in viewModel.clips {
-            if initialThumbnails[clip.assetIdentifier] != nil || generatedThumbnails[clip.id] != nil {
+            if cachedThumbnails[clip.assetIdentifier] != nil || generatedThumbnails[clip.id] != nil {
                 continue
             }
-            guard let asset = sourcesByID[clip.id] else { continue }
+            guard let asset = viewModel.sourceAsset(for: clip.id) else { continue }
             if let cgImage = await TakePoster.image(
                 of: asset, maxPixelSize: CGSize(width: 200, height: 200)
             ) {

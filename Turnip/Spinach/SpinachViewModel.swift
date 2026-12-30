@@ -32,6 +32,8 @@ final class SpinachViewModel: ObservableObject {
     @Published private(set) var activePlaybackClipIndex = 0
     @Published private(set) var exportProgress: Double?
     @Published private(set) var isSavingToPhotos = false
+    @Published private(set) var addClipsResolution: SpinachResolutionProgress?
+    @Published var addClipsErrorMessage: String?
     @Published var savedNoticeVisible = false
     @Published var errorMessage: String?
     @Published private(set) var hasSavedExport = false
@@ -39,7 +41,8 @@ final class SpinachViewModel: ObservableObject {
     /// Player backing the preview surface.
     let player = AVPlayer()
 
-    private let sourceAssets: [UUID: AVURLAsset]
+    private var sourceAssets: [UUID: AVURLAsset]
+    private var addedSourceAssets: [AVURLAsset] = []
     private let exportPatch: ExportPatch
     private let saveVideoToPhotos: SaveVideoToPhotos
     private let albumDestination: @MainActor () -> String?
@@ -47,11 +50,13 @@ final class SpinachViewModel: ObservableObject {
 
     private var previewBuildTask: Task<Void, Never>?
     private var exportTask: Task<Void, Never>?
+    private var addClipsTask: Task<Void, Never>?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var previewClipSnapshot: [SpinachClip] = []
     private var activeTrimAssetID: UUID?
     private var resumePlayingAfterTrim = true
+    private var resumePlayingAfterPicker = false
 
     /// Production initializer launched from `HomeView` with resolved gallery videos.
     convenience init(
@@ -118,8 +123,12 @@ final class SpinachViewModel: ObservableObject {
     deinit {
         previewBuildTask?.cancel()
         exportTask?.cancel()
+        addClipsTask?.cancel()
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
+        }
+        for asset in addedSourceAssets {
+            PhotoVideoResolver.deleteTemporaryExport(for: asset)
         }
     }
 
@@ -180,18 +189,30 @@ final class SpinachViewModel: ObservableObject {
         exportProgress != nil || isSavingToPhotos
     }
 
+    var isAddingClips: Bool {
+        addClipsResolution != nil
+    }
+
+    var canAddClips: Bool {
+        !isExporting && !isAddingClips && !isTrimming
+    }
+
     var canRemoveSelectedClip: Bool {
-        clips.count > 1 && selectedClipIndex != nil && !isExporting
+        clips.count > 1 && selectedClipIndex != nil && !isExporting && !isAddingClips
     }
 
     var canMoveSelectedClipLeft: Bool {
         guard let index = selectedClipIndex else { return false }
-        return index > 0 && !isExporting
+        return index > 0 && !isExporting && !isAddingClips
     }
 
     var canMoveSelectedClipRight: Bool {
         guard let index = selectedClipIndex else { return false }
-        return index < clips.count - 1 && !isExporting
+        return index < clips.count - 1 && !isExporting && !isAddingClips
+    }
+
+    func sourceAsset(for clipID: UUID) -> AVURLAsset? {
+        sourceAssets[clipID]
     }
 
     var summaryLabel: String {
@@ -213,6 +234,7 @@ final class SpinachViewModel: ObservableObject {
     func stop() {
         previewBuildTask?.cancel()
         exportTask?.cancel()
+        addClipsTask?.cancel()
         player.pause()
         if let timeObserver {
             player.removeTimeObserver(timeObserver)
@@ -223,6 +245,14 @@ final class SpinachViewModel: ObservableObject {
             self.endObserver = nil
         }
         player.replaceCurrentItem(with: nil)
+    }
+
+    /// Deletes temporary composition exports created for clips added after the session started.
+    func cleanupAddedTemporaryExports() {
+        for asset in addedSourceAssets {
+            PhotoVideoResolver.deleteTemporaryExport(for: asset)
+        }
+        addedSourceAssets.removeAll()
     }
 
     // MARK: - Editing actions
@@ -384,6 +414,140 @@ final class SpinachViewModel: ObservableObject {
         }
     }
 
+    /// Appends newly resolved source clips to the end of the montage, tracks their temporary
+    /// exports for cleanup on dismiss, and selects the first added clip.
+    func appendSources(_ newSources: [SpinachSourceClip]) {
+        guard !newSources.isEmpty else { return }
+        let newClips = newSources.map { source in
+            SpinachClip(
+                id: source.id,
+                assetIdentifier: source.assetIdentifier,
+                sourceDuration: source.sourceDuration,
+                displaySize: source.displaySize,
+                hasAudio: source.hasAudio
+            )
+        }
+        let newAssets = Dictionary(uniqueKeysWithValues: newSources.map { ($0.id, $0.asset) })
+        addedSourceAssets.append(contentsOf: newSources.map(\.asset))
+        appendClips(newClips, assets: newAssets)
+    }
+
+    /// Pure clip-append mutation: adds `newClips` to the sequence, applies the active shared trim
+    /// window when in `.all` scope with a non-full window (or expands `sharedWindow` if it was
+    /// untrimmed), selects the first added clip, and rebuilds the preview.
+    func appendClips(_ newClips: [SpinachClip], assets: [UUID: AVURLAsset] = [:]) {
+        guard !newClips.isEmpty, !isExporting, !isTrimming else { return }
+        let oldMaxDuration = maxSourceDuration
+        let wasFullSharedWindow = sharedWindow.startTime == 0
+            && abs(sharedWindow.endTime - oldMaxDuration) < 0.001
+        let preparedClips: [SpinachClip]
+        if rangeScope == .all && !wasFullSharedWindow {
+            preparedClips = newClips.map { clip in
+                var adjusted = clip
+                adjusted.window = SpinachClip.clampedWindow(
+                    requestedStart: sharedWindow.startTime,
+                    requestedEnd: sharedWindow.endTime,
+                    duration: clip.sourceDuration
+                )
+                return adjusted
+            }
+        } else {
+            preparedClips = newClips
+        }
+
+        let firstAddedIndex = clips.count
+        clips.append(contentsOf: preparedClips)
+        for (id, asset) in assets {
+            sourceAssets[id] = asset
+        }
+        if wasFullSharedWindow {
+            sharedWindow = TrickWindow(startTime: 0, endTime: maxSourceDuration)
+        }
+
+        let firstAdded = clips[firstAddedIndex]
+        selectedClipID = firstAdded.id
+        activePlaybackClipIndex = firstAddedIndex
+        playbackTime = firstAdded.window.startTime
+        if playbackEnabled {
+            rebuildPreview(seekToClipIndex: firstAddedIndex, autoPlay: isPlaying)
+        }
+    }
+
+    /// Resolves `identifiers` via `resolve` and appends the resulting clips to the montage.
+    func addClips(
+        identifiers: [String],
+        resolve: @escaping @MainActor (
+            _ identifiers: [String],
+            _ onProgress: @escaping @MainActor (SpinachResolutionProgress) -> Void
+        ) async throws -> [SpinachSourceClip]
+    ) {
+        guard !identifiers.isEmpty, canAddClips else { return }
+        let shouldResumePlayback = resumePlayingAfterPicker || isPlaying
+        resumePlayingAfterPicker = false
+        if playbackEnabled && isPlaying {
+            player.pause()
+            isPlaying = false
+        }
+        addClipsErrorMessage = nil
+        addClipsResolution = SpinachResolutionProgress(
+            currentIndex: 0, totalCount: identifiers.count, phase: nil
+        )
+        addClipsTask = Task {
+            defer {
+                addClipsResolution = nil
+                addClipsTask = nil
+            }
+            do {
+                let resolved = try await resolve(identifiers) { [weak self] progress in
+                    self?.addClipsResolution = progress
+                }
+                guard !Task.isCancelled else {
+                    for source in resolved {
+                        PhotoVideoResolver.deleteTemporaryExport(for: source.asset)
+                    }
+                    restorePlaybackIfNeeded(shouldResumePlayback)
+                    return
+                }
+                guard !resolved.isEmpty else {
+                    addClipsErrorMessage = String(localized: "Selected videos are no longer available.")
+                    restorePlaybackIfNeeded(shouldResumePlayback)
+                    return
+                }
+                isPlaying = shouldResumePlayback
+                appendSources(resolved)
+            } catch is CancellationError {
+                restorePlaybackIfNeeded(shouldResumePlayback)
+            } catch {
+                addClipsErrorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                restorePlaybackIfNeeded(shouldResumePlayback)
+            }
+        }
+    }
+
+    func cancelAddClips() {
+        addClipsTask?.cancel()
+    }
+
+    func pauseForPicker() {
+        resumePlayingAfterPicker = isPlaying
+        if playbackEnabled && isPlaying {
+            player.pause()
+            isPlaying = false
+        }
+    }
+
+    func resumeAfterPickerCancelled() {
+        let shouldResume = resumePlayingAfterPicker
+        resumePlayingAfterPicker = false
+        restorePlaybackIfNeeded(shouldResume)
+    }
+
+    private func restorePlaybackIfNeeded(_ shouldResume: Bool) {
+        guard playbackEnabled, shouldResume, !isExporting, !isTrimming else { return }
+        isPlaying = true
+        player.play()
+    }
+
     func toggleAudio() {
         includeAudio.toggle()
         player.isMuted = !includeAudio
@@ -403,7 +567,7 @@ final class SpinachViewModel: ObservableObject {
     // MARK: - Export & Save
 
     func saveCollage() {
-        guard !isExporting, !clips.isEmpty else { return }
+        guard !isExporting, !isAddingClips, !clips.isEmpty else { return }
         let segments: [SpinachExportSegment] = clips.compactMap { clip in
             guard let asset = sourceAssets[clip.id] else { return nil }
             return SpinachExportSegment(asset: asset, window: clip.window)
