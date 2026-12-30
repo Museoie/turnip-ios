@@ -113,7 +113,7 @@ struct SpinachClipPickerSheet: View {
             VideoTileView(
                 asset: asset,
                 thumbnails: libraryViewModel.thumbnails,
-                revision: libraryViewModel.thumbnails.revision(for: identifier),
+                revision: libraryViewModel.thumbnails.revision(for: asset),
                 isResolving: false,
                 downloadProgress: nil,
                 onImageLoaded: { image in
