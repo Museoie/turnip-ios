@@ -730,15 +730,21 @@ final class VideoLibraryViewModel: ObservableObject {
     @MainActor
     private final class SpinachPhaseTracker {
         var progress: SpinachResolutionProgress
+        private var isFinished = false
 
         init(index: Int, total: Int) {
             progress = SpinachResolutionProgress(currentIndex: index, totalCount: total, phase: nil)
         }
 
         func apply(_ phase: ResolutionProgress) -> SpinachResolutionProgress? {
+            guard !isFinished else { return nil }
             if case .exporting = progress.phase, case .downloading = phase { return nil }
             progress.phase = phase
             return progress
+        }
+
+        func finish() {
+            isFinished = true
         }
     }
 
@@ -749,6 +755,7 @@ final class VideoLibraryViewModel: ObservableObject {
         onProgress: @escaping @MainActor (SpinachResolutionProgress) -> Void
     ) async throws -> SpinachSourceClip {
         let tracker = SpinachPhaseTracker(index: index, total: total)
+        defer { tracker.finish() }
         onProgress(tracker.progress)
         let avAsset = try await resolver.resolve(asset) { progress in
             Task { @MainActor in

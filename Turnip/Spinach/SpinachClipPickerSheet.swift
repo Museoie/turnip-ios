@@ -77,7 +77,11 @@ struct SpinachClipPickerSheet: View {
 
     @ViewBuilder
     private var content: some View {
-        if libraryViewModel.videos.isEmpty {
+        if !libraryViewModel.hasLoaded {
+            ProgressView()
+                .tint(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if libraryViewModel.videos.isEmpty {
             VStack(spacing: 12) {
                 Image(systemName: "video.slash")
                     .font(.system(size: 36))

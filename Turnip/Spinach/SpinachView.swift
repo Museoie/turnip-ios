@@ -289,6 +289,8 @@ struct SpinachView: View {
         }
         .padding(3)
         .background(Color.black.opacity(0.35), in: Capsule())
+        .disabled(viewModel.isExporting || viewModel.isAddingClips)
+        .opacity((viewModel.isExporting || viewModel.isAddingClips) ? 0.5 : 1)
         .accessibilityIdentifier("spinach-range-scope")
     }
 
@@ -382,7 +384,8 @@ struct SpinachView: View {
     }
 
     private var trimSection: some View {
-        VStack(spacing: 4) {
+        let isBusy = viewModel.isExporting || viewModel.isAddingClips
+        return VStack(spacing: 4) {
             SpinachTrimSlider(
                 range: viewModel.activeTimelineRange,
                 window: viewModel.activeWindow,
@@ -402,6 +405,9 @@ struct SpinachView: View {
             }
         }
         .padding(.horizontal, 16)
+        .disabled(isBusy)
+        .allowsHitTesting(!isBusy)
+        .opacity(isBusy ? 0.5 : 1)
     }
 
     private var trimCenterLabel: String {

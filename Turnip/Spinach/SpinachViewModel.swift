@@ -268,7 +268,7 @@ final class SpinachViewModel: ObservableObject {
     }
 
     func setRangeScope(_ scope: SpinachRangeScope) {
-        guard scope != rangeScope else { return }
+        guard !isExporting, !isAddingClips, scope != rangeScope else { return }
         rangeScope = scope
         if scope == .all {
             let maxDur = maxSourceDuration
@@ -284,6 +284,7 @@ final class SpinachViewModel: ObservableObject {
     /// returning the clamped start time applied to the active timeline.
     @discardableResult
     func trimStart(to newStart: TimeInterval) -> TimeInterval {
+        guard !isExporting, !isAddingClips else { return activeWindow.startTime }
         beginTrimIfNeeded()
         switch rangeScope {
         case .single:
@@ -312,6 +313,7 @@ final class SpinachViewModel: ObservableObject {
     /// returning the clamped end time applied to the active timeline.
     @discardableResult
     func trimEnd(to newEnd: TimeInterval) -> TimeInterval {
+        guard !isExporting, !isAddingClips else { return activeWindow.endTime }
         beginTrimIfNeeded()
         switch rangeScope {
         case .single:
@@ -352,6 +354,7 @@ final class SpinachViewModel: ObservableObject {
     /// Resets either the selected clip's range (`.single`) or every clip's range (`.all`) back to
     /// full source length.
     func resetRange() {
+        guard !isExporting, !isAddingClips else { return }
         switch rangeScope {
         case .single:
             guard let index = selectedClipIndex else { return }
