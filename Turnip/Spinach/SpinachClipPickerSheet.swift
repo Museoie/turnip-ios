@@ -51,7 +51,7 @@ struct SpinachClipPickerSheet: View {
             } label: {
                 Text(addButtonTitle)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(selectedIdentifiers.isEmpty ? .secondary : .black)
+                    .foregroundStyle(selectedIdentifiers.isEmpty ? Color.secondary : Color.black)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 36)
                     .background(
