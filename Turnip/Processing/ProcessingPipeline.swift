@@ -456,20 +456,9 @@ struct ProcessingPipeline: Sendable {
             return DetectedClips(
                 clips: found.clips, poseFrames: primary, windowEmbeddings: found.embeddings.map { [$0] } ?? [])
         }
-        var clips: [ProcessedClip] = []
-        var people: [PoseTrack] = []
-        var embeddings: [WindowEmbeddings] = []
-        for track in personTracker.tracks(in: frames, renderedPixelSize: renderedPixelSize) {
-            let found = proposeClips(
-                in: track.frames, personID: track.id, renderedPixelSize: renderedPixelSize, duration: duration,
-                proposer: proposer)
-            guard !found.clips.isEmpty else { continue }
-            people.append(track)
-            clips += found.clips
-            embeddings += found.embeddings.map { [$0] } ?? []
-        }
-        clips.sort { ($0.window.startTime, $0.personID ?? -1) < ($1.window.startTime, $1.personID ?? -1) }
-        return DetectedClips(clips: clips, poseFrames: primary, people: people, windowEmbeddings: embeddings)
+        return detectEveryone(
+            in: personTracker.tracks(in: frames, renderedPixelSize: renderedPixelSize),
+            poseFrames: primary, renderedPixelSize: renderedPixelSize, duration: duration, proposer: proposer)
     }
 
     /// Steps 4-6 over a take streamed from its store, one pass per step instead of one
@@ -510,10 +499,21 @@ struct ProcessingPipeline: Sendable {
                 over: frames, samples: samples, renderedPixelSize: renderedPixelSize, duration: duration)
             return DetectedClips(clips: clips, poseFrames: poseFrames, windowEmbeddings: [])
         }
+        return detectEveryone(
+            in: personTracker.tracks(in: frames(), renderedPixelSize: renderedPixelSize),
+            poseFrames: poseFrames, renderedPixelSize: renderedPixelSize, duration: duration, proposer: proposer)
+    }
+
+    /// Runs proposal per track, suppresses cross-track duplicates covering the same trick in both
+    /// time and pose space, and retains only the tracks (and embeddings) that still own a clip.
+    private func detectEveryone(
+        in tracks: [PoseTrack], poseFrames: [PoseFrameResult], renderedPixelSize: CGSize,
+        duration: TimeInterval?, proposer: TrickProposer?
+    ) -> DetectedClips {
         var clips: [ProcessedClip] = []
         var people: [PoseTrack] = []
         var embeddings: [WindowEmbeddings] = []
-        for track in personTracker.tracks(in: frames(), renderedPixelSize: renderedPixelSize) {
+        for track in tracks {
             let found = proposeClips(
                 in: track.frames, personID: track.id, renderedPixelSize: renderedPixelSize, duration: duration,
                 proposer: proposer)
@@ -522,8 +522,37 @@ struct ProcessingPipeline: Sendable {
             clips += found.clips
             embeddings += found.embeddings.map { [$0] } ?? []
         }
-        clips.sort { ($0.window.startTime, $0.personID ?? -1) < ($1.window.startTime, $1.personID ?? -1) }
-        return DetectedClips(clips: clips, poseFrames: poseFrames, people: people, windowEmbeddings: embeddings)
+        let survivingClips = Self.deduplicateAcrossTracks(clips: clips, people: people)
+        let survivingIDs = Set(survivingClips.compactMap(\.personID))
+        return DetectedClips(
+            clips: survivingClips,
+            poseFrames: poseFrames,
+            people: people.filter { survivingIDs.contains($0.id) },
+            windowEmbeddings: embeddings.filter { $0.personID.map(survivingIDs.contains) ?? false })
+    }
+
+    /// Suppresses duplicate clips from different tracks that cover the same trick in both time
+    /// and located pose space (for example, after a track split or bystander handoff mid-trick),
+    /// while preserving simultaneous tricks by spatially distinct people.
+    static func deduplicateAcrossTracks(clips: [ProcessedClip], people: [PoseTrack]) -> [ProcessedClip] {
+        guard clips.count > 1 else {
+            return clips.sorted { ($0.window.startTime, $0.personID ?? -1) < ($1.window.startTime, $1.personID ?? -1) }
+        }
+        let tracksByID = Dictionary(people.map { ($0.id, $0.frames) }, uniquingKeysWith: { _, latest in latest })
+        let footprints = clips.map { ClipFootprint(clip: $0, trackFrames: $0.personID.flatMap { tracksByID[$0] }) }
+        let ranked = footprints.indices.sorted { footprints[$0].outranks(footprints[$1]) }
+
+        var kept: [Int] = []
+        for index in ranked {
+            let candidate = footprints[index]
+            let isDuplicate = kept.contains { footprints[$0].suppresses(candidate) }
+            if !isDuplicate {
+                kept.append(index)
+            }
+        }
+        return kept.map { clips[$0] }.sorted {
+            ($0.window.startTime, $0.personID ?? -1) < ($1.window.startTime, $1.personID ?? -1)
+        }
     }
 
     /// The heuristic's clips over a streamed take: its windows, from the streamed signal, then one
@@ -728,5 +757,110 @@ actor ProgressReportClock {
         }
         lastReport = now
         return true
+    }
+}
+
+/// Time window and located-pose footprint of one `ProcessedClip`, used by
+/// `ProcessingPipeline.deduplicateAcrossTracks` to identify duplicate clips of the same trick
+/// across different tracks without collapsing simultaneous tricks by spatially distinct people.
+private struct ClipFootprint {
+    private static let temporalIoUThreshold = 0.5
+    private static let temporalContainmentThreshold = 0.7
+    private static let spatialIoUThreshold = 0.3
+    private static let spatialContainmentThreshold = 0.7
+    private static let spatialContainmentMinIoU = 0.15
+
+    let personID: Int?
+    let window: TrickWindow
+    let duration: TimeInterval
+    let confidence: Float
+    let locatedFrames: Int
+    let inWindowFrames: [PoseFrameResult]
+    let poseBox: NormalizedRect?
+
+    init(clip: ProcessedClip, trackFrames: [PoseFrameResult]?) {
+        personID = clip.personID
+        window = clip.window
+        duration = max(0, clip.window.endTime - clip.window.startTime)
+        confidence = clip.confidence ?? 0
+        let frames = (trackFrames ?? []).filter {
+            $0.timestamp >= clip.window.startTime && $0.timestamp <= clip.window.endTime
+        }
+        inWindowFrames = frames
+        locatedFrames = frames.filter { $0.usableKeypointCount >= MotionSignalBuilder.minimumSharedJoints }.count
+        poseBox = Self.poseBox(in: frames)
+    }
+
+    /// Strict weak ordering: prefers the track that actually followed the athlete through the
+    /// trick (more usable frames, then longer coverage, then higher confidence), with deterministic
+    /// tie-breaking.
+    func outranks(_ other: ClipFootprint) -> Bool {
+        if locatedFrames != other.locatedFrames { return locatedFrames > other.locatedFrames }
+        if duration != other.duration { return duration > other.duration }
+        if confidence != other.confidence { return confidence > other.confidence }
+        if window.startTime != other.window.startTime { return window.startTime < other.window.startTime }
+        return (personID ?? -1) < (other.personID ?? -1)
+    }
+
+    /// True when `other` belongs to a different track and overlaps heavily in both time and
+    /// located pose space.
+    func suppresses(_ other: ClipFootprint) -> Bool {
+        guard let myID = personID, let otherID = other.personID, myID != otherID else { return false }
+        let sharedStart = max(window.startTime, other.window.startTime)
+        let sharedEnd = min(window.endTime, other.window.endTime)
+        let overlap = max(0, sharedEnd - sharedStart)
+        let union = duration + other.duration - overlap
+        let minDuration = min(duration, other.duration)
+        let temporalIoU = union > 0 ? overlap / union : 0
+        let temporalContainment = minDuration > 0 ? overlap / minDuration : 0
+        guard temporalIoU >= Self.temporalIoUThreshold
+                || temporalContainment >= Self.temporalContainmentThreshold else { return false }
+
+        guard let myBox = poseBox, let otherBox = other.poseBox else { return false }
+        if Self.boxesOverlap(myBox, otherBox) { return true }
+        if let sharedMyBox = Self.poseBox(in: inWindowFrames, from: sharedStart, to: sharedEnd),
+           let sharedOtherBox = Self.poseBox(in: other.inWindowFrames, from: sharedStart, to: sharedEnd) {
+            return Self.boxesOverlap(sharedMyBox, sharedOtherBox)
+        }
+        return false
+    }
+
+    private static func boxesOverlap(_ first: NormalizedRect, _ second: NormalizedRect) -> Bool {
+        let iou = PersonTracker.overlap(first, second)
+        if iou >= spatialIoUThreshold { return true }
+        return iou >= spatialContainmentMinIoU && boxContainment(first, second) >= spatialContainmentThreshold
+    }
+
+    private static func poseBox(
+        in frames: [PoseFrameResult], from start: TimeInterval? = nil, to end: TimeInterval? = nil
+    ) -> NormalizedRect? {
+        let filtered: [PoseFrameResult]
+        if let start, let end {
+            filtered = frames.filter { $0.timestamp >= start && $0.timestamp <= end }
+        } else {
+            filtered = frames
+        }
+        let points = CropRectCalculator.locatedPoints(in: filtered)
+        guard let first = points.first else { return nil }
+        var minX = Float(first.x), maxX = Float(first.x)
+        var minY = Float(first.y), maxY = Float(first.y)
+        for point in points.dropFirst() {
+            let xCoord = Float(point.x), yCoord = Float(point.y)
+            minX = min(minX, xCoord)
+            maxX = max(maxX, xCoord)
+            minY = min(minY, yCoord)
+            maxY = max(maxY, yCoord)
+        }
+        return NormalizedRect(minX: minX, maxX: maxX, minY: minY, maxY: maxY)
+    }
+
+    private static func boxContainment(_ first: NormalizedRect, _ second: NormalizedRect) -> Double {
+        let width = max(0, Double(min(first.maxX, second.maxX) - max(first.minX, second.minX)))
+        let height = max(0, Double(min(first.maxY, second.maxY) - max(first.minY, second.minY)))
+        let intersection = width * height
+        let smaller = min(
+            Double(max(0, first.width) * max(0, first.height)),
+            Double(max(0, second.width) * max(0, second.height)))
+        return smaller > 0 ? intersection / smaller : 0
     }
 }

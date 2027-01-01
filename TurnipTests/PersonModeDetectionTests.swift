@@ -74,6 +74,85 @@ final class PersonModeDetectionTests: XCTestCase {
         XCTAssertEqual(detection.poseFrames(forPerson: 3), [])
     }
 
+    /// Duplicate clips from different tracks covering the same trick in both time and pose space
+    /// collapse to the better-supported track, while simultaneous tricks by spatially separate
+    /// people both survive.
+    func testDeduplicateAcrossTracksSuppressesSameSpaceDuplicatesAndKeepsSeparatePeople() {
+        let athleteFrames = (0..<40).map { index in
+            PoseFixture.body(index: index, hip: (x: 0.45, y: 0.5))
+        }
+        // Shorter, overlapping fragment on nearly the same pose (for example, after a track swap).
+        let fragmentFrames = (10..<25).map { index in
+            PoseFixture.body(index: index, hip: (x: 0.47, y: 0.51))
+        }
+        // A different athlete tricking at the exact same timestamps on the far right of the frame.
+        let otherPersonFrames = (0..<40).map { index in
+            PoseFixture.body(index: index, hip: (x: 0.85, y: 0.5))
+        }
+        let tracks = [
+            PoseTrack(id: 0, frames: athleteFrames),
+            PoseTrack(id: 1, frames: fragmentFrames),
+            PoseTrack(id: 2, frames: otherPersonFrames)
+        ]
+        let fullRect = NormalizedRect(minX: 0, maxX: 1, minY: 0, maxY: 1)
+        let clips = [
+            ProcessedClip(
+                window: TrickWindow(startTime: 0.5, endTime: 3.5), cropRect: fullRect,
+                personID: 0, confidence: 0.72),
+            ProcessedClip(
+                window: TrickWindow(startTime: 1.0, endTime: 3.2), cropRect: fullRect,
+                personID: 1, confidence: 0.85),
+            ProcessedClip(
+                window: TrickWindow(startTime: 0.5, endTime: 3.5), cropRect: fullRect,
+                personID: 2, confidence: 0.70)
+        ]
+
+        let deduplicated = ProcessingPipeline.deduplicateAcrossTracks(clips: clips, people: tracks)
+
+        XCTAssertEqual(deduplicated.map(\.personID), [0, 2])
+    }
+
+    /// Two people tricking at the exact same time in separate regions of the frame each keep their
+    /// own clip through full `ProcessingPipeline.detect`.
+    func testSimultaneousTricksByDistinctPeopleBothSurviveDetection() {
+        let motion = slide(startingAt: 15)
+        let frames = (0..<60).map { index in
+            MultiPoseFrame(
+                frameIndex: index * 3, timestamp: Double(index) * PoseFixture.frameInterval,
+                people: [
+                    .fixture(PoseFixture.body(index: index, hip: (x: 0.2, y: motion[index])).keypoints),
+                    .fixture(PoseFixture.body(index: index, hip: (x: 0.8, y: motion[index])).keypoints)
+                ])
+        }
+
+        let detection = pipeline.detect(in: frames, people: .everyone, renderedPixelSize: size)
+
+        XCTAssertEqual(detection.clips.count, 2)
+        XCTAssertEqual(detection.people.count, 2)
+        XCTAssertEqual(Set(detection.clips.compactMap(\.personID)).count, 2)
+    }
+
+    /// When two tracks overlap on the same moving athlete (for example, from duplicate detector
+    /// boxes), end-to-end detection collapses them to a single clip and drops the redundant track
+    /// from `people`.
+    func testOverlappingDuplicateTracksCollapseToOneClipAndOnePerson() {
+        let motion = slide(startingAt: 15)
+        let frames = (0..<60).map { index in
+            MultiPoseFrame(
+                frameIndex: index * 3, timestamp: Double(index) * PoseFixture.frameInterval,
+                people: [
+                    .fixture(PoseFixture.body(index: index, hip: (x: 0.50, y: motion[index])).keypoints, score: 0.9),
+                    .fixture(PoseFixture.body(index: index, hip: (x: 0.52, y: motion[index])).keypoints, score: 0.6)
+                ])
+        }
+
+        let detection = pipeline.detect(in: frames, people: .everyone, renderedPixelSize: size)
+
+        XCTAssertEqual(detection.clips.count, 1)
+        XCTAssertEqual(detection.people.count, 1)
+        XCTAssertEqual(detection.clips[0].personID, detection.people[0].id)
+    }
+
     // MARK: - Fixtures
 
     private func athleteAndBystander() -> [MultiPoseFrame] {
