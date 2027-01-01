@@ -25,7 +25,12 @@ enum RTMDetDecoder {
     static let stdBGR: [Float] = [57.375, 57.12, 58.395]
 
     static let defaultScoreThreshold: Float = 0.3
-    static let nmsIoUThreshold: Float = 0.6
+    static let nmsIoUThreshold: Float = 0.45
+    /// Suppresses nested sub-boxes (for example, a torso or leg crop inside a full-body box)
+    /// when both containment and `nmsContainmentMinIoU` are exceeded; the IoU floor keeps small
+    /// background bystanders occluded by a foreground athlete.
+    static let nmsContainmentThreshold: Float = 0.75
+    static let nmsContainmentMinIoU: Float = 0.15
     static let maxPeople = DetectedPerson.maximumCount
 
     /// Uniform scale for top-left letterbox into a `size × size` square.
@@ -73,13 +78,16 @@ enum RTMDetDecoder {
     }
 
     /// Filters pre-NMS `[1, 2100, 4]` xyxy boxes and `[1, 2100, 1]` sigmoid scores, runs greedy
-    /// NMS, caps at `maxPeople`, and un-letterboxes boxes back to upright source-frame pixels.
+    /// NMS (with nested-box containment suppression), caps at `maxPeople`, and un-letterboxes
+    /// boxes back to upright source-frame pixels.
     static func decode(
         boxes: [Float],
         scores: [Float],
         letterboxRatio: CGFloat,
         scoreThreshold: Float = defaultScoreThreshold,
         iouThreshold: Float = nmsIoUThreshold,
+        containmentThreshold: Float = nmsContainmentThreshold,
+        containmentMinIoU: Float = nmsContainmentMinIoU,
         maxPeople: Int = maxPeople
     ) throws -> [RTMDetDetection] {
         guard boxes.count == scores.count * 4 else {
@@ -112,7 +120,12 @@ enum RTMDetDecoder {
         kept.reserveCapacity(min(maxPeople, candidates.count))
         for candidate in candidates {
             if kept.count >= maxPeople { break }
-            let suppressed = kept.contains { iou($0.box, candidate.box) > iouThreshold }
+            let suppressed = kept.contains { existing in
+                let boxIoU = iou(existing.box, candidate.box)
+                if boxIoU > iouThreshold { return true }
+                return boxIoU > containmentMinIoU
+                    && containment(existing.box, candidate.box) > containmentThreshold
+            }
             if !suppressed {
                 kept.append(candidate)
             }
@@ -126,5 +139,14 @@ enum RTMDetDecoder {
         let interArea = inter.width * inter.height
         let unionArea = first.width * first.height + second.width * second.height - interArea
         return unionArea > 0 ? Float(interArea / unionArea) : 0
+    }
+
+    /// Intersection over the smaller box's area (`inter / min(area1, area2)`).
+    static func containment(_ first: CGRect, _ second: CGRect) -> Float {
+        let inter = first.intersection(second)
+        guard !inter.isNull, inter.width > 0, inter.height > 0 else { return 0 }
+        let interArea = inter.width * inter.height
+        let minArea = min(first.width * first.height, second.width * second.height)
+        return minArea > 0 ? Float(interArea / minArea) : 0
     }
 }

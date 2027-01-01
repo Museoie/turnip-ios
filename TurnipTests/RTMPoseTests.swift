@@ -33,6 +33,27 @@ final class RTMPoseTests: XCTestCase {
         XCTAssertEqual(capped[0].score, 0.8, accuracy: 1e-6)
     }
 
+    func testRTMDetDecodeSuppressesNestedSubBoxesButKeepsOccludedBystander() throws {
+        // #0: full-body athlete [0, 0, 100, 200] (area 20,000, score 0.85)
+        // #1: shifted partial overlap [33, 0, 133, 200] (IoU = 0.504 > 0.45, containment = 0.67 <= 0.75) -> suppressed
+        // #2: nested leg sub-box [10, 120, 90, 200] (area 6,400, IoU = 0.32 <= 0.45, containment = 1.0 > 0.75)
+        //     -> suppressed as a sub-box of the same person
+        // #3: tiny occluded background bystander [40, 100, 55, 130] (area 450, containment = 1.0, IoU = 0.0225 <= 0.15)
+        //     -> kept because the IoU floor protects small background people
+        let boxes: [Float] = [
+            0, 0, 100, 200,
+            33, 0, 133, 200,
+            10, 120, 90, 200,
+            40, 100, 55, 130
+        ]
+        let scores: [Float] = [0.85, 0.50, 0.35, 0.32]
+        let kept = try RTMDetDecoder.decode(boxes: boxes, scores: scores, letterboxRatio: 1.0)
+
+        XCTAssertEqual(kept.count, 2)
+        XCTAssertEqual(kept[0].score, 0.85, accuracy: 1e-6)
+        XCTAssertEqual(kept[1].score, 0.32, accuracy: 1e-6)
+    }
+
     func testSimCCBoxToCenterScaleAndDecodeRoundTrip() throws {
         let box = CGRect(x: 100, y: 200, width: 80, height: 160)
         let geometry = SimCCDecoder.boxToCenterScale(box)
